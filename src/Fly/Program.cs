@@ -9,10 +9,12 @@ internal static class Program
     /// <summary>
     /// --background starts in the tray without the panel (used at login). --wait lets a closing copy finish first.
     /// --profile NAME runs a separate copy with its own settings and pairing, for testing on one computer.
+    /// --update-from URL gives such a test copy a local list of releases.
     /// </summary>
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Contains("--check")) return 0; // an update asks its new file whether it can start
         var profile = "default";
         int i = Array.IndexOf(args, "--profile");
         if (i >= 0)
@@ -25,7 +27,7 @@ internal static class Program
         using var single = new Mutex(false, $@"Local\Fly-{profile}");
         try
         {
-            if (!single.WaitOne(args.Contains("--wait") ? 10_000 : 0))
+            if (!single.WaitOne(args.Contains("--wait") ? 30_000 : 0))
             {
                 if (!background) { AllowSetForegroundWindow(-1); show.Set(); } // already running: open its panel
                 return 0;
@@ -37,7 +39,7 @@ internal static class Program
         Application.ThreadException += (_, e) => MessageBox.Show(e.Exception.ToString(), "Fly error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         try
         {
-            var app = new App(profile, background);
+            var app = new App(profile, background, Array.IndexOf(args, "--update-from") is >= 0 and var u && u + 1 < args.Length ? new Uri(args[u + 1]) : null);
             var wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => app.PostOpen(), null, Timeout.Infinite, false);
             Application.Run(app);
             wait.Unregister(null);

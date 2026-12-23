@@ -23,12 +23,14 @@ internal sealed class App : ApplicationContext, IHost
     private readonly Dictionary<Guid, CancellationTokenSource> _sends = [];
     private readonly Dictionary<Guid, (TransferStatus Status, long Since)> _active = [];
     private MainWindow? _window; // made when first opened: WPF is not even loaded before that
+    private readonly AppUpdate? _update;
+    private readonly Uri? _testFeed;
     private int _copiesAtReceive;
 
-    public App(string profile, bool background)
+    public App(string profile, bool background, Uri? testFeed = null)
     {
         SynchronizationContext.SetSynchronizationContext(_ui = new WindowsFormsSynchronizationContext());
-        _profile = profile;
+        (_profile, _testFeed) = (profile, testFeed);
         var suffix = profile == "default" ? "" : "-" + profile;
         _store = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Fly" + suffix));
         _store.ImportFrom(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlickFile" + suffix));
@@ -43,7 +45,7 @@ internal sealed class App : ApplicationContext, IHost
         _overlay.FilesDropped += Send;
         _overlay.Clicked += OpenWindow;
         _overlay.HideRequested += () => Model.ShowOverlay = false;
-        _clip = new ClipboardFileSync(_config, _node, staging);
+        _clip = new ClipboardFileSync(_config, _node, staging, _store.TakeHeld());
         _clip.Failed += m => _tray.Notify("Couldn't share the copied files", m, OpenWindow);
         _clip.PendingChanged += () => Model.SetPending(_clip.Pending);
         _clip.AskToSend += b => _tray.Notify($"Send {Format.Bytes(b.Offer.TotalBytes)} to {_node.Peer?.MachineName}?", $"You copied {b.Title}. Click to send it.", _clip.SendPending);
@@ -60,8 +62,11 @@ internal sealed class App : ApplicationContext, IHost
         _node.ReceiveFailed += (t, m) => Post(() => _tray.Notify($"Couldn't receive {t}", m, OpenWindow));
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
         _store.HistoryChanged += () => Post(() => Model.SetHistory(_store.LoadHistory()));
-        _refresh.Tick += (_, _) => { if (_window?.IsVisible == true && _node.Peer is null) FindPeers(); ShowOverlay(); };
+        _refresh.Tick += (_, _) => { if (_window?.IsVisible == true && _node.Peer is null) FindPeers(); ShowOverlay(); _update?.Tick(); };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsSettings;
+        if (AppUpdate.Create(profile, testFeed) is { } updater)
+            _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null,
+                () => _window?.IsVisible == true, asked => StartAgain(asked), testFeed is not null);
         _refresh.Start();
         _node.Start();
         Model.SetHistory(_store.LoadHistory());
@@ -293,9 +298,13 @@ internal sealed class App : ApplicationContext, IHost
         { _tray.Notify("Couldn't change whether Fly starts with Windows", e.Message); }
     }
 
-    public void Restart()
+    public void Restart() => StartAgain(true);
+    public void UpdateNow() => _update?.Press();
+
+    private void StartAgain(bool open)
     {
-        Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--wait --profile {_profile}"))?.Dispose();
+        if (_clip.Held is { } held) _store.SaveHeld(held);
+        Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--wait --profile {_profile}{(open ? "" : " --background")}{(_testFeed is null ? "" : $" --update-from {_testFeed}")}"))?.Dispose();
         ExitThread();
     }
 
@@ -358,6 +367,7 @@ internal sealed class App : ApplicationContext, IHost
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsSettings;
         _stop.Cancel();
         _refresh.Dispose();
+        _update?.Dispose();
         foreach (var c in _sends.Values) c.Cancel();
         _clip.Dispose();
         _node.Dispose();

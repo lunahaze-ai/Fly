@@ -16,6 +16,7 @@ internal sealed class AppConfig
     public bool StartWithWindows { get; set; } = true;
     public bool ShowOverlay { get; set; } = true;
     public bool ArrivalSound { get; set; }
+    public bool AutoUpdate { get; set; } = true;
     public bool ClipboardSync { get; set; } = true;
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
@@ -25,11 +26,13 @@ internal sealed class AppConfig
 
 internal sealed record PeerRecord(Guid DeviceId, string MachineName, string LastIp, int Port, DateTime PairedAt, DateTime LastSeen);
 internal sealed class PeerFile { public List<PeerRecord> Peers { get; set; } = []; }
+/// <summary>The copied files at the moment of a restart, so that they can still be pasted after it.</summary>
+internal sealed record HeldFiles(DateTime Time, List<string> Paths);
 internal sealed record HistoryEntry(DateTime Time, bool Sent, string Peer, string What, long Bytes, string? Error,
     BatchKind Kind = BatchKind.Files, List<string>? Paths = null);
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, UseStringEnumConverter = true)]
-[JsonSerializable(typeof(AppConfig)), JsonSerializable(typeof(PeerFile)), JsonSerializable(typeof(List<HistoryEntry>))]
+[JsonSerializable(typeof(AppConfig)), JsonSerializable(typeof(PeerFile)), JsonSerializable(typeof(HeldFiles)), JsonSerializable(typeof(List<HistoryEntry>))]
 internal sealed partial class ConfigJson : JsonSerializerContext;
 
 /// <summary>The JSON files under %APPDATA%\Fly (or Fly-{profile}).</summary>
@@ -60,6 +63,15 @@ internal sealed class Store(string folder)
     public PeerRecord? LoadPeer() => Read("peers.json", ConfigJson.Default.PeerFile)?.Peers.FirstOrDefault();
     public void SavePeer(PeerRecord? p) => Write("peers.json", new PeerFile { Peers = p is null ? [] : [p] }, ConfigJson.Default.PeerFile);
     public List<HistoryEntry> LoadHistory() => Read("history.json", ConfigJson.Default.ListHistoryEntry) ?? [];
+
+    public void SaveHeld(IReadOnlyList<string> paths) => Write("held.json", new HeldFiles(DateTime.UtcNow, [.. paths]), ConfigJson.Default.HeldFiles);
+    /// <summary>Works once, and only shortly after the restart.</summary>
+    public List<string>? TakeHeld()
+    {
+        if (Read("held.json", ConfigJson.Default.HeldFiles) is not { } h) return null;
+        File.Delete(Path.Combine(Folder, "held.json"));
+        return (DateTime.UtcNow - h.Time).Duration() < TimeSpan.FromMinutes(2) ? h.Paths : null;
+    }
 
     public event Action? HistoryChanged;
     public void ClearHistory() { Write("history.json", [], ConfigJson.Default.ListHistoryEntry); HistoryChanged?.Invoke(); }

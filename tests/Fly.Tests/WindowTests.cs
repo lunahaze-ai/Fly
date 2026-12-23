@@ -18,7 +18,7 @@ internal sealed class FakeHost : IHost
     public void Cancel(Guid t) => Log(); public void Pair(IPEndPoint a) => Calls.Add($"Pair {a}"); public void RemovePeer() => Log();
     public void AllowFirewall() => Log(); public void SkipFirewall() => Log(); public void SendPending() => Log(); public void DismissPending() => Log();
     public void OpenReceiveFolder() => Log(); public void PickReceiveFolder() => Log(); public void Reveal(string p) => Calls.Add("Reveal " + p);
-    public void ConfigChanged() => Log(); public void Restart() => Log(); public void ClearHistory() => Log();
+    public void ConfigChanged() => Log(); public void Restart() => Log(); public void UpdateNow() => Log(); public void ClearHistory() => Log();
 }
 
 public class WindowTests
@@ -50,7 +50,7 @@ public class WindowTests
         m = Model(); m.SetLink(Link.Offline, "LAPTOP-B"); m.Problem = "Files can't arrive because another program is using port 52526. Choose a different transfer port in Settings."; m.SetHistory(History()); yield return ("6-offline", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.SetHistory(History()); m.Page = 1; yield return ("7-activity", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; yield return ("8-empty", m);
-        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; yield return ("8-settings", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.UpdateText = "0.4.0 installs when you're away"; m.UpdateButton = "Install now"; yield return ("8-settings", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.Network = true; m.TransferPort = "99"; m.ApplyPorts.Execute(null); yield return ("9-network", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskRemove.Execute(null); yield return ("9-unpair", m);
     }
@@ -99,7 +99,7 @@ public class WindowTests
             var shots = Screens().Select(s => (s.Name, View: Lay(s.Vm, theme))).ToList();
             foreach (var (name, v) in shots)
             {
-                if (v.ActualHeight > 480) problems.Add($"{name} is {v.ActualHeight:0} px tall: too much for a tray panel");
+                if (v.ActualHeight > 530) problems.Add($"{name} is {v.ActualHeight:0} px tall: too much for a tray panel");
                 foreach (var c in Tree(v).OfType<Control>().Where(c => c.IsEnabled && c is Button or TextBox or CheckBox or ComboBox or ProgressBar && c.Visibility == Visibility.Visible))
                 {
                     if (c is Button { Focusable: false } or RepeatButton) continue;
@@ -112,7 +112,7 @@ public class WindowTests
             double x = 10, y = 10, row = 0, bottom = 0;
             using (var dc = draw.RenderOpen())
             {
-                dc.DrawRectangle(Brushes.Gray, null, new(0, 0, 1330, 1500));
+                dc.DrawRectangle(Brushes.Gray, null, new(0, 0, 1330, 1700));
                 foreach (var (_, v) in shots)
                 {
                     if (x > 1000) { x = 10; y += row + 10; row = 0; }

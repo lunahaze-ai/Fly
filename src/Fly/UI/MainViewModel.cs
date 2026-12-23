@@ -15,7 +15,7 @@ internal interface IHost
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
     void OpenReceiveFolder(); void PickReceiveFolder(); void Reveal(string path);
-    void ConfigChanged(); void Restart(); void ClearHistory();
+    void ConfigChanged(); void Restart(); void UpdateNow(); void ClearHistory();
 }
 
 internal abstract class Observable : INotifyPropertyChanged
@@ -109,7 +109,7 @@ internal sealed class MainViewModel : Observable
     private List<HistoryEntry> _history = [];
     private Link _link;
     private string _peer = "", _address = "";
-    private string? _pairError, _pendingTitle, _problem, _code, _codePeer, _portError;
+    private string? _updateText, _updateButton, _pairError, _pendingTitle, _problem, _code, _codePeer, _portError;
     private bool _connecting, _firewall, _confirmRemove, _confirmClear;
     private bool _byAddress, _network;
     private int _page;
@@ -133,6 +133,7 @@ internal sealed class MainViewModel : Observable
         PairByAddress = new Command(ParseAddress);
         UseAddress = new Command(() => ByAddress = true);
         ShowNetwork = new Command(() => Network = true);
+        UpdateNow = new Command(host.UpdateNow);
         Hide = new Command(host.HideWindow);
         OpenSettings = new Command(() => Page = 2);
         Back = new Command(() => Page = 0);
@@ -167,6 +168,7 @@ internal sealed class MainViewModel : Observable
     public ICommand PairByAddress { get; }
     public ICommand UseAddress { get; }
     public ICommand ShowNetwork { get; }
+    public ICommand UpdateNow { get; }
     public ICommand Hide { get; }
     public ICommand OpenSettings { get; }
     public ICommand Back { get; }
@@ -294,6 +296,10 @@ internal sealed class MainViewModel : Observable
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
     public bool StartWithWindows { get => _config.StartWithWindows; set { _config.StartWithWindows = value; Save(); } }
     public bool ArrivalSound { get => _config.ArrivalSound; set { _config.ArrivalSound = value; Save(); } }
+    public bool AutoUpdate { get => _config.AutoUpdate; set { _config.AutoUpdate = value; Save(); } }
+    public string? UpdateText { get => _updateText; set => Set(ref _updateText, value); }
+    /// <summary>What the user can do about updates now, if anything.</summary>
+    public string? UpdateButton { get => _updateButton; set => Set(ref _updateButton, value); }
     public bool Network { get => _network; set => Set(ref _network, value); }
     public bool ShowOverlay { get => _config.ShowOverlay; set { _config.ShowOverlay = value; Save(); } }
     public int OverlayEdge { get => (int)_config.OverlayEdge; set { if (value >= 0) { _config.OverlayEdge = (Edge)value; Save(); } } }

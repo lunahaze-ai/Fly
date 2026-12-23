@@ -20,9 +20,12 @@ internal sealed class ClipboardFileSync : IDisposable
     public event Action<string>? Failed;
     public event Action<ReceivedBatch, bool>? Arrived;
 
-    public ClipboardFileSync(AppConfig config, TransferNode node, StagingManager staging)
+    /// <param name="held">The files that the program held before it restarted.</param>
+    public ClipboardFileSync(AppConfig config, TransferNode node, StagingManager staging, IReadOnlyList<string>? held = null)
     {
         (_config, _node, _staging) = (config, node, staging);
+        // They still count unless something else was copied during the restart.
+        if (held is not null && ClipboardWatcher.State() is { } s && (s.Ours || s.Deskflow || s.Files)) { _policy.Hold(held); _peerHolds = true; }
         _watcher.Changed += () => _ = GuardAsync(OnChangedAsync);
         _cleaner.Tick += (_, _) => _ = GuardAsync(CleanAsync);
         _cleaner.Start();
@@ -143,6 +146,7 @@ internal sealed class ClipboardFileSync : IDisposable
         catch (Exception e) { Failed?.Invoke(e.Message); }
     }
 
+    public IReadOnlyList<string>? Held => _policy.Held;
     public int LocalCopies => Volatile.Read(ref _localCopies);
 
     public void OnCleared() { _policy.Drop(); _peerHolds = false; }

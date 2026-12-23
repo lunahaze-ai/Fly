@@ -18,6 +18,8 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 - **After an interruption:** choose **Send again** next to the file. The transfer continues where it stopped.
 - **Tray icon:** a solid plane means connected, an outline means not connected, and a line below the plane shows a transfer. Click it to open the panel; click anywhere else to close it.
 
+- **Updates:** Fly looks for a new release on GitHub every six hours and downloads it in the background. It restarts with the new version when nothing is being sent and the computer hasn't been used for three minutes. Copied files can still be pasted afterwards. You can turn this off, or install at once, in Settings.
+
 Fly stays quiet: small copies arrive without any message, and notifications make no sound. They appear when files that were sent to you arrive, when a large copy is ready or waits for your OK, and when something fails.
 
 | Key | Action |
@@ -36,6 +38,8 @@ Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the
 - Pairing uses an ECDH key exchange with a commitment; the six digits prove that nobody is in between.
 - Every connection gets fresh AES-256-GCM keys. File names are encrypted too, and each file is checked with SHA-256 before it appears.
 - Pairing keys are stored in Windows Credential Manager.
+- Updates come only from this repository over HTTPS and must match the SHA-256 that GitHub lists. They are not signed separately, so whoever can publish releases here can update every copy of Fly.
+- The update check sends GitHub nothing but the Fly version. Nothing else leaves your network.
 - Computer names, IP addresses and the fact that Fly is running are visible on the local network.
 
 ## Build and test
@@ -47,6 +51,9 @@ dotnet publish src\Fly -c Release -o publish
 dotnet test Fly.sln
 powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 powershell -ExecutionPolicy Bypass -File tests\ui-pairing.ps1
+powershell -ExecutionPolicy Bypass -File tests\update.ps1
 ```
+
+To release: raise `Version` in `src/Fly/Fly.csproj`, publish, and create a GitHub release with the tag `vX.Y.Z` and the file `Fly.exe`. Every copy with updates on installs it, pre-releases included; drafts are ignored.
 
 `Fly.exe --profile NAME` runs a separate copy with its own settings, for testing on one computer.
