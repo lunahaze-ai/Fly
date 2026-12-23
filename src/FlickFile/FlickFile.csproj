@@ -3,10 +3,15 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF draws the main window. It is loaded only when that window first opens. -->
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\FlickFile.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FlickFile</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
+    <Product>FlickFile</Product>
+    <AssemblyTitle>FlickFile</AssemblyTitle>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ServerGarbageCollection>false</ServerGarbageCollection>
@@ -23,5 +28,14 @@
     <DebugType>none</DebugType>
     <!-- Not compressed: that would save 58 MB on disk but cost about 70 MB of memory. -->
   </PropertyGroup>
+  <ItemGroup>
+    <!-- WinForms and WPF share many type names, so each file says which one it uses. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <Resource Include="Assets\FlickFile.ico" />
+    <EmbeddedResource Include="Assets\FlickFile.ico" LogicalName="FlickFile.ico" />
+  </ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="FlickFile.Tests" /></ItemGroup>
 </Project>

@@ -1,10 +1,14 @@
 using System.Diagnostics;
 using System.Media;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Windows.Forms;
 
 namespace FlickFile;
 
 /// <summary>Connects the engine, the clipboard and the UI. Everything here runs on the UI thread.</summary>
-internal sealed class App : ApplicationContext
+internal sealed class App : ApplicationContext, IHost
 {
     private readonly Store _store;
     private readonly AppConfig _config;
@@ -14,14 +18,14 @@ internal sealed class App : ApplicationContext
     private readonly OverlayWindow _overlay;
     private readonly SynchronizationContext _ui;
     private readonly CancellationTokenSource _stop = new();
+    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
     private readonly string _profile;
-    private readonly Dictionary<Type, Form> _windows = [];
-    private readonly Dictionary<(bool, BatchKind), TransferStatus> _active = [];
-    private CancellationTokenSource _cancelSends = new();
-    private volatile bool _peersOpen;
+    private readonly Dictionary<Guid, CancellationTokenSource> _sends = [];
+    private readonly Dictionary<Guid, (TransferStatus Status, long Since)> _active = [];
+    private MainWindow? _window; // made when first opened: WPF is not even loaded before that
     private int _copiesAtReceive;
 
-    public App(string profile)
+    public App(string profile, bool background)
     {
         SynchronizationContext.SetSynchronizationContext(_ui = new WindowsFormsSynchronizationContext());
         _profile = profile;
@@ -31,37 +35,50 @@ internal sealed class App : ApplicationContext
         Directory.CreateDirectory(_config.ReceiveFolder);
         var staging = new StagingManager(Path.Combine(Path.GetTempPath(), "FlickFile" + suffix, "clipboard"));
         _node = new TransferNode(_config, _store, new CredentialStore(profile), Environment.MachineName + suffix, staging.Root);
+        Model = new MainViewModel(_config, this, _node.Me.Name);
 
-        _tray = new TrayIcon(OpenReceiveFolder);
+        _tray = new TrayIcon(OpenWindow);
         _overlay = new OverlayWindow(_config);
         _overlay.FilesDropped += Send;
-        _overlay.HideRequested += () => ShowOverlay(false);
+        _overlay.Clicked += OpenWindow;
+        _overlay.HideRequested += () => { Model.ShowOverlay = false; _tray.Notify("Drop area hidden", "You can turn it on again in Settings."); };
         _clip = new ClipboardFileSync(_config, _node, staging);
-        _clip.Failed += m => _tray.Notify("Clipboard sync failed", m, error: true);
-        _clip.AskToSend += b => _tray.Notify($"Copied {Format.Bytes(b.Offer.TotalBytes)}", $"Click to send {b.Title} to {_node.Peer?.MachineName}.", _clip.SendPending);
+        _clip.Failed += m => _tray.Notify("Couldn't share the copied files", m, OpenWindow, error: true);
+        _clip.PendingChanged += () => Model.SetPending(_clip.Pending);
+        _clip.AskToSend += b => _tray.Notify($"Send {Format.Bytes(b.Offer.TotalBytes)} to {_node.Peer?.MachineName}?", $"You copied {b.Title}. Click to send it.", _clip.SendPending);
         _clip.Arrived += OnClipboardArrived;
-        BuildMenu(); // needs _clip; an empty menu would refuse to open
         _tray.Menu.Opening += (_, _) => BuildMenu();
+        BuildMenu(); // an empty menu would refuse to open
 
-        _node.AllowPairing = () => _node.Peer is null || _peersOpen;
-        _node.ConfirmPairing = p => OnUi(() => { var f = new PairingForm(p); f.Show(); return f.Answer; }).Unwrap();
+        _node.AllowPairing = () => _node.Peer is null;
+        _node.ConfirmPairing = p => OnUi(() => { OpenWindow(); return Model.ShowCode(p); }).Unwrap();
         _node.PeerChanged += () => Post(Refresh);
-        _node.Progress += s => Post(() =>
-        {
-            if (!s.Sending && s.Kind == BatchKind.Clipboard && !_active.ContainsKey((false, s.Kind))) _copiesAtReceive = _clip.LocalCopies;
-            _active[(s.Sending, s.Kind)] = s;
-            Refresh();
-        });
-        _node.Finished += s => Post(() => { _active.Remove((s.Sending, s.Kind)); Refresh(); });
+        _node.Progress += s => Post(() => OnProgress(s));
+        _node.Finished += s => Post(() => { _active.Remove(s.Id); Forget(s.Id); Refresh(); });
         _node.Received += b => Post(() => OnReceived(b));
-        _node.ReceiveFailed += (t, m) => Post(() => _tray.Notify($"Couldn't receive {t}", m, error: true));
+        _node.ReceiveFailed += (t, m) => Post(() => _tray.Notify($"Couldn't receive {t}", m, OpenWindow, error: true));
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
+        _store.HistoryChanged += () => Post(() => Model.SetHistory(_store.LoadHistory()));
+        _refresh.Tick += (_, _) => { if (_window?.IsVisible == true && _node.Peer is null) FindPeers(); };
+        _refresh.Start();
         _node.Start();
+        Model.SetHistory(_store.LoadHistory());
+        Model.Problem = _node.ListenProblem ?? _node.Discovery.Problem;
+        if (_profile == "default") // test copies leave the system alone
+        {
+            Model.AskFirewall = !string.Equals(_config.FirewallAskedFor, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+            ApplyAutoStart();
+        }
+        ApplyLook();
         Refresh();
-        if (_config.ShowOverlay) _overlay.Show();
         _ = Task.Run(() => ReceiveBatch.CleanStale(_config.ReceiveFolder, TimeSpan.FromDays(7)));
-        _ui.Post(_ => FirstRun(), null);
+        if (!background || _node.Peer is null && _profile == "default") _ui.Post(_ => OpenWindow(), null);
     }
+
+    public MainViewModel Model { get; }
+
+    /// <summary>For other threads: a second start of the program asks the first one to come forward.</summary>
+    public void PostOpen() => Post(OpenWindow);
 
     private void Post(Action a) => _ui.Post(_ => { if (!_stop.IsCancellationRequested) a(); }, null);
 
@@ -72,144 +89,238 @@ internal sealed class App : ApplicationContext
         return t.Task;
     }
 
-    private void FirstRun()
+    // ---- window, tray, drop area ----
+
+    private void OpenWindow()
     {
-        if (_node.ListenProblem is { } p) _tray.Notify("FlickFile", p, error: true);
-        if (_profile != "default") return; // test copies leave the system alone
-        ApplyAutoStart();
-        if (!string.Equals(_config.FirewallAskedFor, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+        if (_window is null)
         {
-            _config.FirewallAskedFor = Environment.ProcessPath!;
-            _store.SaveConfig(_config);
-            if (MessageBox.Show("Allow the other computer to reach FlickFile?\n\nThis adds a Windows Firewall rule for FlickFile, limited to your local network. Windows will ask for admin approval.",
-                    "FlickFile", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) AddFirewallRule();
+            Model.MyAddress = LocalAddress(_node.Me.Port);
+            Model.Monitors = [.. Screen.AllScreens.Select((s, i) => s.Primary ? $"{i + 1} (main)" : $"{i + 1}")];
+            _window = new MainWindow(Model, this, _config);
         }
-        if (_node.Peer is null) Open(() => new PeersForm(_node));
+        FindPeers();
+        _window.Open();
     }
 
-    private void ApplyAutoStart()
-    {
-        try { SystemSetup.SetAutoStart(_config.StartWithWindows); }
-        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
-        { _tray.Notify("Couldn't change login start", e.Message, error: true); }
-    }
+    private void FindPeers() => Model.SetFound(_node.Discovery.Peers);
 
-    private async void AddFirewallRule()
+    /// <summary>The address of the adapter with a gateway, since that is the one the other computer can most likely use.</summary>
+    private static string LocalAddress(int port)
     {
-        bool ok = await Task.Run(SystemSetup.AddFirewallRule);
-        _tray.Notify("FlickFile", ok ? "The firewall rule is in place." : "The firewall rule was not added. Use the tray menu to try again.", error: !ok);
+        var all = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)
+            .Select(n => n.GetIPProperties())
+            .SelectMany(p => p.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => (a.Address, Gateway: p.GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any)))))
+            .OrderByDescending(x => x.Gateway).ThenByDescending(x => x.Address.ToString().StartsWith("192.168.")).Select(x => x.Address.ToString()).ToList();
+        return all.Count == 0 ? "no network" : port == 52526 ? all[0] : $"{all[0]}:{port}";
     }
 
     private void BuildMenu()
     {
         var m = _tray.Menu.Items;
         m.Clear();
-        m.Add(new ToolStripMenuItem(PeerText()) { Enabled = false });
+        m.Add(new ToolStripMenuItem(StatusText()) { Enabled = false });
         m.Add(new ToolStripSeparator());
-        bool paired = _node.Peer is not null;
-        Item("Send files...", PickFiles, paired);
-        Item("Send folder...", PickFolder, paired);
-        if (_clip.PendingText() is { } t) Item(t, _clip.SendPending, true);
-        if (_active.Keys.Any(k => k.Item1)) Item("Cancel sending", () => { _cancelSends.Cancel(); _cancelSends = new(); _clip.CancelSending(); }, true);
-        Item("Open receive folder", OpenReceiveFolder);
+        Item("Open FlickFile", OpenWindow);
+        if (_node.Peer is not null) { Item("Send files...", PickFiles, _node.Online); Item("Send folder...", PickFolder, _node.Online); }
+        Item("Open received files", OpenReceiveFolder);
         m.Add(new ToolStripSeparator());
-        Item("Peers...", () => Open(() => new PeersForm(_node)));
-        Item("History...", () => Open(() => new HistoryForm(_store.LoadHistory())));
-        Item("Settings...", () => Open(() => new SettingsForm(_config, OnSettingsSaved)));
-        m.Add(new ToolStripMenuItem("Show drop area", null, (_, _) => ShowOverlay(!_config.ShowOverlay)) { Checked = _config.ShowOverlay });
-        Item("Add firewall rule...", AddFirewallRule);
+        m.Add(new ToolStripMenuItem("Share copied files", null, (_, _) => Model.ClipboardSync = !Model.ClipboardSync) { Checked = _config.ClipboardSync });
         m.Add(new ToolStripSeparator());
-        Item("Quit", ExitThread);
+        Item("Quit FlickFile", ExitThread);
+        foreach (ToolStripItem i in m) if (i is ToolStripMenuItem) i.Padding = new Padding(0, 4, 8, 4);
 
         void Item(string text, Action a, bool enabled = true) => m.Add(new ToolStripMenuItem(text, null, (_, _) => a()) { Enabled = enabled });
     }
 
-    private string PeerText() => _node.Peer is not { } p ? "Not paired" : _node.Online ? $"Connected to {p.MachineName}" : $"{p.MachineName} not found";
+    private Link Link => _node.Peer is null ? Link.Unpaired : _node.Online ? Link.Connected : Link.Offline;
+    private string StatusText() => Link switch
+    {
+        Link.Connected => $"Connected to {_node.Peer!.MachineName}",
+        Link.Offline => $"{_node.Peer!.MachineName} is out of reach",
+        _ => "Not paired yet",
+    };
 
     private void Refresh()
     {
-        TransferStatus? s = _active.Count == 0 ? null : _active.Values.MaxBy(x => x.Total);
-        var state = s is not null ? TrayState.Busy : _node.Online ? TrayState.Connected : TrayState.NoPeer;
-        _tray.Set(state, s is null ? $"FlickFile: {PeerText()}" : $"{(s.Sending ? "Sending" : "Receiving")} {s.Percent}% ({Format.Bytes(s.BytesPerSecond)}/s)");
-        _overlay.SetPeer(PeerText());
+        Model.SetLink(Link, _node.Peer?.MachineName ?? "");
+        TransferStatus? s = _active.Count == 0 ? null : _active.Values.MaxBy(x => x.Status.Total).Status;
+        _tray.Set(s is not null ? TrayState.Busy : Link == Link.Connected ? TrayState.Connected : TrayState.NoPeer, s?.Percent ?? 0,
+            s is null ? $"FlickFile: {StatusText()}" : $"FlickFile: {(s.Sending ? "sending" : "receiving")} {s.Percent}%");
+        _overlay.SetPeer(Link, _node.Peer?.MachineName ?? "");
         _overlay.SetStatus(s);
+        bool show = _config.ShowOverlay && Link != Link.Unpaired;
+        if (_overlay.Visible != show) _overlay.Visible = show;
     }
 
-    private void Open<T>(Func<T> make) where T : Form
+    private void ApplyLook()
     {
-        if (_windows.TryGetValue(typeof(T), out var f) && !f.IsDisposed) { f.Activate(); return; }
-        f = _windows[typeof(T)] = make();
-        if (f is PeersForm) { _peersOpen = true; f.FormClosed += (_, _) => _peersOpen = false; }
-        f.Show();
-        f.Activate();
+        _tray.UseTheme(SystemTheme.Name(_config.Theme));
+        _window?.ApplyTheme();
     }
 
-    private void ShowOverlay(bool on)
+    // ---- transfers ----
+
+    private void OnProgress(TransferStatus s)
     {
-        _config.ShowOverlay = on;
-        _store.SaveConfig(_config);
-        _overlay.Visible = on;
+        if (!_active.TryGetValue(s.Id, out var known))
+        {
+            known = (s, Environment.TickCount64);
+            if (s is { Sending: false, Kind: BatchKind.Clipboard }) _copiesAtReceive = _clip.LocalCopies;
+        }
+        _active[s.Id] = known = (s, known.Since);
+        var item = Model.Transfers.FirstOrDefault(t => t.Id == s.Id);
+        // Small copies are done before anyone could read a card, so they don't flash one.
+        if (item is null && (s.Kind == BatchKind.Files || Environment.TickCount64 - known.Since > 400))
+            Model.Transfers.Add(item = new TransferItem(s.Id, s.Sending, s.Title, _node.Peer?.MachineName ?? "", () => Cancel(s.Id)));
+        item?.Update(s);
+        Refresh();
     }
 
-    private void OnSettingsSaved(bool portsChanged)
+    private void Forget(Guid id)
     {
-        _store.SaveConfig(_config);
-        if (_profile == "default") ApplyAutoStart();
-        _overlay.Place();
-        _overlay.Visible = _config.ShowOverlay;
-        if (portsChanged) _tray.Notify("FlickFile", "Quit and start FlickFile again to use the new ports.");
+        if (Model.Transfers.FirstOrDefault(t => t.Id == id) is { } item) Model.Transfers.Remove(item);
     }
 
-    private void PickFiles()
+    public void Cancel(Guid id)
     {
-        using var d = new OpenFileDialog { Multiselect = true, Title = "Send files", CheckFileExists = true };
-        if (d.ShowDialog() == DialogResult.OK) Send(d.FileNames);
+        if (_sends.TryGetValue(id, out var cts)) cts.Cancel();
+        else if (_active.TryGetValue(id, out var a) && a.Status.Sending) _clip.CancelSending();
+        else _node.CancelReceive(id);
     }
 
-    private void PickFolder()
-    {
-        using var d = new FolderBrowserDialog { Description = "Send folder", UseDescriptionForTitle = true, ShowNewFolderButton = false };
-        if (d.ShowDialog() == DialogResult.OK) Send([d.SelectedPath]);
-    }
+    void IHost.Send(IReadOnlyList<string> paths) => Send([.. paths]);
 
     private async void Send(string[] paths)
     {
-        var ct = _cancelSends.Token;
+        var id = Guid.NewGuid();
+        var cts = _sends[id] = new CancellationTokenSource();
+        var ct = cts.Token;
+        string peer = _node.Peer?.MachineName ?? "";
+        Model.Transfers.Add(new TransferItem(id, true, paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items", peer, () => Cancel(id)));
+        bool listed = false;
         try
         {
-            var batch = await Task.Run(async () =>
-            {
-                var b = SendBatch.Create(BatchKind.Files, paths, ct);
-                await _node.SendAsync(b, ct);
-                return b;
-            }, ct);
-            _tray.Notify("Transfer complete", $"{batch.Title} sent to {_node.Peer?.MachineName}.");
+            var batch = await Task.Run(() => SendBatch.Create(BatchKind.Files, paths, ct, id), ct);
+            listed = true;
+            if (Model.Transfers.FirstOrDefault(t => t.Id == id) is { } item) item.Detail = "Waiting to start";
+            await Task.Run(() => _node.SendAsync(batch, ct), ct);
+            if (!Watching) _tray.Notify("Sent", $"{batch.Title} is now on {peer}.");
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { _tray.Notify("Transfer failed", e.Message, error: true); }
+        catch (Exception e)
+        {
+            // The engine records failures it saw; this one never reached it.
+            if (!listed) _store.AddHistory(new HistoryEntry(DateTime.Now, true, peer, paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items", 0, e.Message, BatchKind.Files, [.. paths]));
+            _tray.Notify("Couldn't send the files", e.Message, OpenWindow, error: true);
+        }
+        finally { _sends.Remove(id); Forget(id); }
     }
+
+    /// <summary>The user is looking at the window, so a notification would only repeat it.</summary>
+    private bool Watching => _window is { IsVisible: true, IsActive: true };
 
     private void OnReceived(ReceivedBatch b)
     {
         if (b.Kind == BatchKind.Clipboard) { _clip.OnReceived(b, _copiesAtReceive); return; }
         if (_config.Sounds) Pop();
-        _tray.Notify("File received", $"{b.Title} from {b.Peer}", () => Reveal(b.Paths[0]));
+        if (!Watching) _tray.Notify($"Received from {b.Peer}", $"{b.Title}. Click to show it.", () => Reveal(b.Paths[0]));
     }
 
     private void OnClipboardArrived(ReceivedBatch b, bool onClipboard)
     {
         // Small copies arrive silently, like a normal Ctrl+C.
-        if (!onClipboard) _tray.Notify("Copied files arrived", $"The clipboard here was in use. Click to open {b.Title}.", () => Reveal(b.Paths[0]));
+        if (!onClipboard) _tray.Notify("Copied files arrived", $"You copied something else meanwhile. Click to show {b.Title}.", () => Reveal(b.Paths[0]));
         else if (b.Bytes > _config.ClipboardAutoLimitMb * 1024L * 1024) _tray.Notify("Ready to paste", $"{b.Title} from {b.Peer}");
     }
 
-    private void OpenReceiveFolder()
+    // ---- what the window asks for ----
+
+    public async void Pair(IPEndPoint address)
+    {
+        Model.PairError = null;
+        Model.Connecting = true;
+        try { await Task.Run(() => _node.PairAsync(address, _stop.Token)); Model.Page = 0; }
+        catch (Exception e) when (!_stop.IsCancellationRequested) { Model.PairError = e.Message; }
+        catch (Exception) { }
+        finally { Model.Connecting = false; }
+    }
+
+    public void RemovePeer() { _node.RemovePeer(); Refresh(); FindPeers(); }
+
+    public async void AllowFirewall()
+    {
+        bool ok = await Task.Run(SystemSetup.AddFirewallRule);
+        if (ok) SkipFirewall();
+        _tray.Notify(ok ? "FlickFile is allowed" : "Nothing changed", ok ? "Your other computer can now connect." : "Windows didn't add the firewall rule. You can try again in Settings.", error: !ok);
+    }
+
+    public void SkipFirewall()
+    {
+        _config.FirewallAskedFor = Environment.ProcessPath!;
+        _store.SaveConfig(_config);
+        Model.AskFirewall = false;
+    }
+
+    public void SendPending() => _clip.SendPending();
+    public void DismissPending() => _clip.DismissPending();
+    public void ClearHistory() => _store.ClearHistory();
+    public void CopyText(string text) { try { Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { } }
+
+    public void ConfigChanged()
+    {
+        _store.SaveConfig(_config);
+        if (_profile == "default") ApplyAutoStart();
+        ApplyLook();
+        _overlay.Place();
+        Refresh();
+    }
+
+    private void ApplyAutoStart()
+    {
+        try { SystemSetup.SetAutoStart(_config.StartWithWindows); }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        { _tray.Notify("Couldn't change whether FlickFile starts with Windows", e.Message, error: true); }
+    }
+
+    public void Restart()
+    {
+        Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--wait --profile {_profile}"))?.Dispose();
+        ExitThread();
+    }
+
+    public void PickFiles()
+    {
+        using var d = new OpenFileDialog { Multiselect = true, Title = $"Send to {_node.Peer?.MachineName}", CheckFileExists = true };
+        if (d.ShowDialog() == DialogResult.OK) Send(d.FileNames);
+    }
+
+    public void PickFolder()
+    {
+        using var d = new FolderBrowserDialog { Description = $"Send a folder to {_node.Peer?.MachineName}", UseDescriptionForTitle = true, ShowNewFolderButton = false };
+        if (d.ShowDialog() == DialogResult.OK) Send([d.SelectedPath]);
+    }
+
+    public void PickReceiveFolder()
+    {
+        using var d = new FolderBrowserDialog { Description = "Save received files to", UseDescriptionForTitle = true, InitialDirectory = _config.ReceiveFolder };
+        if (d.ShowDialog() != DialogResult.OK) return;
+        _config.ReceiveFolder = d.SelectedPath;
+        _store.SaveConfig(_config);
+    }
+
+    public void OpenReceiveFolder()
     {
         Directory.CreateDirectory(_config.ReceiveFolder);
         Process.Start(new ProcessStartInfo(_config.ReceiveFolder) { UseShellExecute = true })?.Dispose();
     }
 
-    private static void Reveal(string path) => Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
+    public void Reveal(string path)
+    {
+        if (Path.Exists(path)) Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
+        else _tray.Notify("That file isn't there any more", "It was moved, renamed or deleted.");
+    }
 
     /// <summary>A short falling tone, made here so there is no sound file to ship.</summary>
     private static void Pop()
@@ -233,9 +344,11 @@ internal sealed class App : ApplicationContext
     protected override void ExitThreadCore()
     {
         _stop.Cancel();
-        _cancelSends.Cancel();
+        _refresh.Dispose();
+        foreach (var c in _sends.Values) c.Cancel();
         _clip.Dispose();
         _node.Dispose();
+        _window?.Exit();
         _overlay.Dispose();
         _tray.Dispose();
         base.ExitThreadCore();

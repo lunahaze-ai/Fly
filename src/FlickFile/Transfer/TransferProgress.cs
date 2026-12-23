@@ -1,12 +1,12 @@
 namespace FlickFile;
 
-internal sealed record TransferStatus(bool Sending, BatchKind Kind, string Title, long Done, long Total, double BytesPerSecond, long Resumed)
+internal sealed record TransferStatus(Guid Id, bool Sending, BatchKind Kind, string Title, long Done, long Total, double BytesPerSecond, long Resumed)
 {
     public int Percent => Total == 0 ? 100 : (int)(Done * 100 / Total);
 }
 
 /// <summary>Turns byte counts into at most ten updates a second, with a smoothed speed.</summary>
-internal sealed class ProgressMeter(Action<TransferStatus> report, bool sending, BatchKind kind, string title, long total, long resumed)
+internal sealed class ProgressMeter(Action<TransferStatus> report, Guid id, bool sending, BatchKind kind, string title, long total, long resumed)
 {
     private readonly long _resumed = resumed;
     private long _lastTime = Environment.TickCount64, _lastBytes = resumed;
@@ -22,7 +22,7 @@ internal sealed class ProgressMeter(Action<TransferStatus> report, bool sending,
             _speed = _speed == 0 ? s : _speed * 0.7 + s * 0.3;
             (_lastTime, _lastBytes) = (now, done);
         }
-        report(new TransferStatus(sending, kind, title, done, total, _speed, _resumed));
+        report(new TransferStatus(id, sending, kind, title, done, total, _speed, _resumed));
     }
 }
 

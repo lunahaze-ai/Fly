@@ -4,18 +4,24 @@ Copy files on one Windows computer (Ctrl+C), paste them on the other (Ctrl+V), o
 
 ## Set up
 
-1. Copy `publish\FlickFile.exe` to both computers, into a folder where it can stay, and start it on both.
-2. Answer **Yes** to the firewall question and approve the admin prompt.
-3. In the **Peers** window on one computer, select the other one and choose **Pair with selected**. If it isn't listed, enter its IP address.
-4. Check that both screens show the same six digits, then choose **Codes match** on both.
-
-The tray dot is green when connected, yellow during a transfer and gray when the other computer can't be found.
+1. Put `FlickFile.exe` on both computers, in a folder where it can stay, and start it on both.
+2. Choose **Allow connections** and approve the Windows prompt.
+3. When the other computer appears, choose **Pair**. If it doesn't, enter the address that the other computer shows.
+4. Check that both screens show the same code, then choose **The codes match** on both.
 
 ## Use
 
-- **Copy and paste:** copies up to 100 MB (see Settings) are sent at once. For larger ones, click the notification or use the tray menu. Cut (Ctrl+X) is never sent.
-- **Send:** drag files onto the drop area at the screen edge, or use the tray menu. They land in `%USERPROFILE%\FlickFile`. Existing files are never overwritten.
-- **Resume:** send the same files again after an interruption, and the transfer continues where it stopped.
+- **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. FlickFile asks before it sends copies above 100 MB (you can change this in Settings). Cut (Ctrl+X) is never sent.
+- **Send:** drop files anywhere in the window or on the slim tab at the screen edge, or choose them with Ctrl+O. Existing files are never overwritten.
+- **After an interruption:** choose **Send again** in Activity. The transfer continues where it stopped.
+- **Tray icon:** a full green dot means connected, a hollow ring means not connected, and a filling yellow pie shows a transfer. Closing the window keeps FlickFile running there.
+
+| Key | Action |
+|---|---|
+| Ctrl+O / Ctrl+Shift+O | Choose files / a folder to send |
+| Ctrl+V | Send the copied files |
+| Ctrl+1, 2, 3 | Home, Activity, Settings |
+| Esc | Close a dialog or the window |
 
 ## How it works with Deskflow
 
@@ -36,6 +42,7 @@ Needs the .NET 10 SDK.
 dotnet publish src\FlickFile -c Release -o publish
 dotnet test FlickFile.sln
 powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
+powershell -ExecutionPolicy Bypass -File tests\ui-pairing.ps1
 ```
 
 `FlickFile.exe --profile NAME` runs a separate copy with its own settings, for testing on one computer.

@@ -125,48 +125,6 @@ public class RealClipboardTests
         Assert.Empty(errors);
     });
 
-    [Fact, Trait("Category", "Clipboard")]
-    public void WindowsRender() => Isolated(async () =>
-    {
-        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlickFileTests", "ui")).FullName;
-        using var p = await new Pair().Connect();
-        using var overlay = new OverlayWindow(new AppConfig());
-        overlay.SetStatus(new TransferStatus(true, BatchKind.Files, "holiday video.mp4", 730, 1000, 98_000_000, 0));
-        foreach (var (name, f) in new (string, Form)[]
-        {
-            ("overlay", overlay), ("peers", new PeersForm(p.A)), ("settings", new SettingsForm(new AppConfig { ReceiveFolder = @"C:\Users\me\FlickFile" }, _ => { })),
-            ("pairing", new PairingForm(new PairingPrompt("LAPTOP-B", "847291", default))),
-            ("history", new HistoryForm([new HistoryEntry(DateTime.Now, true, "LAPTOP-B", "report.docx", 123456, null)])),
-        })
-        {
-            f.Show();
-            await Task.Delay(150);
-            using var bmp = new System.Drawing.Bitmap(f.Width, f.Height);
-            f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
-            bmp.Save(Path.Combine(dir, name + ".png"));
-            f.Close();
-        }
-    });
-
-    private static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(All).Prepend(c);
-    private static void Click(Form f, string text) => All(f).OfType<Button>().Single(b => b.Text == text).PerformClick();
-
-    [Fact, Trait("Category", "App")]
-    public void SettingsShowAndKeepTheirValues() => Isolated(async () =>
-    {
-        var c = new AppConfig { ReceiveFolder = Path.Combine(Path.GetTempPath(), "FlickFileTests", "set"), OverlayEdge = Edge.Top, ClipboardAutoLimitMb = 250, Sounds = false };
-        bool? ports = null;
-        using var f = new SettingsForm(c, x => ports = x);
-        f.Show();
-        await Task.Delay(100);
-        Assert.Equal(c.ReceiveFolder, All(f).OfType<TextBox>().First(t => t.Parent is FlowLayoutPanel).Text);
-        Assert.Contains(All(f).OfType<NumericUpDown>(), n => n.Text == "250");
-        Assert.Equal("Top", All(f).OfType<ComboBox>().Single().Text);
-        Click(f, "Save");
-        Assert.False(ports);
-        Assert.Equal((Edge.Top, 250, 52526, 0, false), (c.OverlayEdge, c.ClipboardAutoLimitMb, c.TransferPort, c.OverlayMonitor, c.Sounds));
-    });
-
     /// <summary>The real App object with its windows, paired with a plain engine.</summary>
     [Fact, Trait("Category", "App")]
     public void WholeAppPairsReceivesAndSends() => Isolated(async () =>
@@ -178,12 +136,12 @@ public class RealClipboardTests
         var inbox = Path.Combine(p.Dir, "app-inbox");
         int port = Random.Shared.Next(20000, 60000);
         new Store(cfg).SaveConfig(new AppConfig { ReceiveFolder = inbox, TransferPort = port, DiscoveryPort = port, Sounds = false, ShowOverlay = false });
-        var app = new App(Profile);
+        var app = new App(Profile, true);
         try
         {
             var pairing = Task.Run(() => p.A.PairAsync(new(System.Net.IPAddress.Loopback, port), default));
-            await Until(() => Application.OpenForms.OfType<PairingForm>().Any(), "pairing dialog");
-            Click(Application.OpenForms.OfType<PairingForm>().Single(), "Codes match");
+            await Until(() => app.Model.Code is not null, "pairing code");
+            app.Model.CodesMatch.Execute(null);
             await pairing;
 
             var f = p.File("to app.bin", 100_000);
@@ -198,6 +156,8 @@ public class RealClipboardTests
             var got = Path.Combine(p.Dir, "inbox-a", "from app.bin");
             await Until(() => File.Exists(got), "file sent from the app");
             Assert.Equal(File.ReadAllBytes(g), File.ReadAllBytes(got));
+
+            await Until(() => app.Model is { Link: Link.Connected, Peer: "A", Busy: false } && app.Model.Activity.Count == 2, "window shows the link and both transfers");
 
             // Files copied by the user -> staged at the engine, through the app's clipboard wiring.
             var staged = new TaskCompletionSource<ReceivedBatch>();

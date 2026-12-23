@@ -8,7 +8,7 @@ try {
   [IO.File]::WriteAllText("$dir\config.json", (@{receive_folder=$inbox;transfer_port=52636;discovery_port=52635;show_overlay=$false;clipboard_sync=$false;start_with_windows=$false} | ConvertTo-Json))
   foreach ($run in 1,2) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process $Exe -ArgumentList '--profile','smoke' -PassThru
+    $p = Start-Process $Exe -ArgumentList '--profile','smoke','--background' -PassThru
     $up = $false
     while (-not $up -and $sw.Elapsed.TotalSeconds -lt 8) {
       $up = [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -eq 52636)
@@ -17,7 +17,7 @@ try {
     "run ${run}: listening=$up after $($sw.ElapsedMilliseconds) ms"
     if ($run -eq 1) { Stop-Process -Id $p.Id; $p.WaitForExit() }
   }
-  $q = Start-Process $Exe -ArgumentList '--profile','smoke' -PassThru
+  $q = Start-Process $Exe -ArgumentList '--profile','smoke','--background' -PassThru
   "second copy exits by itself: $($q.WaitForExit(5000))"
   Start-Sleep 3; $p.Refresh(); $c = $p.TotalProcessorTime
   Start-Sleep 10; $p.Refresh()

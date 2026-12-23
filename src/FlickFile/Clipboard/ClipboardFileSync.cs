@@ -14,8 +14,9 @@ internal sealed class ClipboardFileSync : IDisposable
     private int _localCopies;
 
     /// <summary>A copy that is waiting for the user's click because of its size.</summary>
-    public SendBatch? Pending { get; private set; }
+    public SendBatch? Pending { get; private set { if (field != value) { field = value; PendingChanged?.Invoke(); } } }
     public event Action<SendBatch>? AskToSend;
+    public event Action? PendingChanged;
     public event Action<string>? Failed;
     public event Action<ReceivedBatch, bool>? Arrived;
 
@@ -107,7 +108,7 @@ internal sealed class ClipboardFileSync : IDisposable
         await SendAsync(batch, cts.Token);
     }
 
-    public string? PendingText() => Pending is { } b ? $"Send copied {b.Title} ({Format.Bytes(b.Offer.TotalBytes)})" : null;
+    public void DismissPending() => Pending = null;
     public void CancelSending() => _sending?.Cancel();
 
     public void SendPending()

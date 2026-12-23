@@ -12,7 +12,7 @@ internal static class SystemSetup
     public static void SetAutoStart(bool on)
     {
         using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) k.SetValue("FlickFile", $"\"{Environment.ProcessPath}\"");
+        if (on) k.SetValue("FlickFile", $"\"{Environment.ProcessPath}\" --background");
         else k.DeleteValue("FlickFile", false);
     }
 

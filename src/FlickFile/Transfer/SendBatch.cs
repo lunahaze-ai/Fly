@@ -3,20 +3,25 @@ namespace FlickFile;
 /// <summary>The files and folders to send, listed once. Folders go as individual files with relative paths.</summary>
 internal sealed class SendBatch
 {
-    private SendBatch(Offer offer, List<string> sources, string title) => (Offer, Sources, Title) = (offer, sources, title);
+    private SendBatch(Guid id, Offer offer, List<string> sources, List<string> paths, string title) => (Id, Offer, Sources, Paths, Title) = (id, offer, sources, paths, title);
+
+    public Guid Id { get; }
+    /// <summary>What the user picked, for "Send again".</summary>
+    public List<string> Paths { get; }
 
     public Offer Offer { get; }
     /// <summary>Full source paths, in the same order as the offer's items.</summary>
     public List<string> Sources { get; }
     public string Title { get; }
 
-    public static SendBatch Create(BatchKind kind, IEnumerable<string> paths, CancellationToken ct = default)
+    public static SendBatch Create(BatchKind kind, IEnumerable<string> paths, CancellationToken ct = default, Guid? id = null)
     {
+        var picked = paths.ToList();
         var items = new List<OfferItem>();
         var sources = new List<string>();
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tops = new List<string>();
-        foreach (var raw in paths)
+        foreach (var raw in picked)
         {
             var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
             bool dir = Directory.Exists(path);
@@ -30,7 +35,7 @@ internal sealed class SendBatch
         }
         if (items.Count == 0) throw new TransferException("Nothing to send.");
         var title = tops.Count == 1 ? tops[0] : $"{tops.Count} items";
-        return new SendBatch(new Offer(kind, items), sources, title);
+        return new SendBatch(id ?? Guid.NewGuid(), new Offer(kind, items), sources, picked, title);
 
         void AddFile(FileInfo f, string rel)
         {

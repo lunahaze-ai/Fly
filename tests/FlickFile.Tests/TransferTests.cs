@@ -110,6 +110,18 @@ public class TransferTests
         Assert.False(Directory.Exists(p.Inbox));
     }
 
+    [Fact]
+    public async Task ReceiverCanCancelAndTheSenderStops()
+    {
+        using var p = await new Pair().Connect();
+        var f = p.File("big.bin", 300_000_000);
+        p.B.Progress += s => { if (!s.Sending && s.Done > 5_000_000) p.B.CancelReceive(s.Id); };
+        var e = await Assert.ThrowsAsync<TransferException>(() => p.Send(f).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("Cancelled on B.", e.Message);
+        Assert.Empty(Directory.GetFiles(p.Inbox));
+        Assert.Equal("Cancelled", p.StoreB.LoadHistory().Single().Error);
+    }
+
     [Fact, Trait("Category", "Speed")]
     public async Task Speed1GB()
     {

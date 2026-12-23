@@ -24,6 +24,7 @@ internal sealed class TransferNode : IDisposable
     private readonly SemaphoreSlim _handshakes = new(16);
     private readonly SemaphoreSlim[] _sendLanes = [new(1), new(1)]; // one per BatchKind, so a big file doesn't hold up the clipboard
     private readonly Dictionary<string, (CancellationTokenSource Cts, Task Done)> _receiving = [];
+    private readonly Dictionary<Guid, Action> _cancelReceive = [];
     private readonly Lock _lock = new();
     private CancellationTokenSource? _clipboardReceive;
     private Socket? _listener;
@@ -69,7 +70,9 @@ internal sealed class TransferNode : IDisposable
         }
         catch (SocketException e)
         {
-            ListenProblem = $"Can't receive files: TCP port {_config.TransferPort} can't be opened ({e.SocketErrorCode}). Change the port in Settings.";
+            ListenProblem = e.SocketErrorCode == SocketError.AddressAlreadyInUse
+                ? $"Files can't arrive because another program is using port {_config.TransferPort}. Choose a different transfer port in Settings."
+                : $"Files can't arrive because Windows won't let FlickFile use port {_config.TransferPort} ({e.SocketErrorCode}). Choose a different transfer port in Settings.";
         }
         Discovery.Start();
         _ = Task.Run(PingLoop);
@@ -102,9 +105,9 @@ internal sealed class TransferNode : IDisposable
             using var t = Timeout(TimeSpan.FromSeconds(5), ct);
             try { await s.ConnectAsync(ep, t.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_stop.IsCancellationRequested)
-            { throw new TransferException($"No answer from {ep}. Check that FlickFile runs there and that its firewall allows it.", retry: true); }
+            { throw new TransferException($"No answer from {ep.Address}. Check that FlickFile is open on that computer and allowed through its firewall.", retry: true); }
             catch (SocketException e)
-            { throw new TransferException($"Can't connect to {ep} ({e.SocketErrorCode}).", retry: true); }
+            { throw new TransferException($"Can't connect to {ep.Address} ({e.SocketErrorCode}). Check that FlickFile is open on that computer.", retry: true); }
             return s;
         }
         catch { s.Dispose(); throw; }
@@ -302,7 +305,7 @@ internal sealed class TransferNode : IDisposable
         var lane = _sendLanes[(int)batch.Offer.Kind];
         await lane.WaitAsync(ct);
         long total = batch.Offer.TotalBytes;
-        var last = new TransferStatus(true, batch.Offer.Kind, batch.Title, 0, total, 0, 0);
+        var last = new TransferStatus(batch.Id, true, batch.Offer.Kind, batch.Title, 0, total, 0, 0);
         string? error = null;
         try
         {
@@ -322,9 +325,9 @@ internal sealed class TransferNode : IDisposable
         finally
         {
             lane.Release();
-            Finished?.Invoke(last);
             if (error != "Cancelled" || batch.Offer.Kind == BatchKind.Files)
-                _store.AddHistory(new HistoryEntry(DateTime.Now, true, Peer?.MachineName ?? "?", batch.Title, total, error));
+                _store.AddHistory(new HistoryEntry(DateTime.Now, true, Peer?.MachineName ?? "?", batch.Title, total, error, batch.Offer.Kind, batch.Paths.Take(100).ToList()));
+            Finished?.Invoke(last);
         }
     }
 
@@ -343,7 +346,7 @@ internal sealed class TransferNode : IDisposable
             if (reply.Offsets[i] < -1 || reply.Offsets[i] > items[i].Size) throw new ProtocolException("Bad resume position.");
             done += reply.Offsets[i] == -1 ? items[i].Size : reply.Offsets[i];
         }
-        var meter = new ProgressMeter(report, true, batch.Offer.Kind, batch.Title, batch.Offer.TotalBytes, done);
+        var meter = new ProgressMeter(report, batch.Id, true, batch.Offer.Kind, batch.Title, batch.Offer.TotalBytes, done);
         meter.Update(done, true);
 
         var result = ReadResultAsync(ch, ct); // may arrive early, when the receiver has to stop
@@ -413,6 +416,8 @@ internal sealed class TransferNode : IDisposable
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string? key = null;
         TransferStatus? last = null;
+        var id = Guid.NewGuid();
+        bool userCancelled = false;
         bool clip = offer.Kind == BatchKind.Clipboard;
         try
         {
@@ -436,8 +441,9 @@ internal sealed class TransferNode : IDisposable
                 await old.Done;
             }
 
+            lock (_lock) _cancelReceive[id] = () => { userCancelled = true; cts.Cancel(); };
             var offsets = batch.Prepare();
-            var meter = new ProgressMeter(s => { last = s; Progress?.Invoke(s); }, false, offer.Kind, title, offer.TotalBytes, batch.Received);
+            var meter = new ProgressMeter(s => { last = s; Progress?.Invoke(s); }, id, false, offer.Kind, title, offer.TotalBytes, batch.Received);
             meter.Update(batch.Received, true);
             await ch.SendAsync(Msg.OfferReply, JsonSerializer.SerializeToUtf8Bytes(new OfferReply(null, offsets), WireJson.Default.OfferReply), cts.Token);
             for (bool more = true; more;)
@@ -457,8 +463,13 @@ internal sealed class TransferNode : IDisposable
             meter.Update(batch.Received, true);
             if (!clip || !cts.IsCancellationRequested)
                 Received?.Invoke(new ReceivedBatch(offer.Kind, title, paths, offer.TotalBytes, peer.Name));
-            _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.TotalBytes, null));
+            _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.TotalBytes, null, offer.Kind, clip ? null : paths));
             await SendResult(new BatchResult(null, false));
+        }
+        catch (OperationCanceledException) when (userCancelled && last is not null)
+        {
+            _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.TotalBytes, "Cancelled", offer.Kind));
+            await SendResult(new BatchResult($"Cancelled on {Me.Name}.", false));
         }
         catch (Exception e) when (e is TransferException or UnauthorizedAccessException or IOException and not (ProtocolException or EndOfStreamException))
         {
@@ -466,7 +477,7 @@ internal sealed class TransferNode : IDisposable
             if (e is not TransferException { Retry: true })
             {
                 ReceiveFailed?.Invoke(title, e.Message);
-                _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.Items?.Sum(i => i?.Size ?? 0) ?? 0, e.Message));
+                _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.Items?.Sum(i => i?.Size ?? 0) ?? 0, e.Message, offer.Kind));
             }
             var why = $"{Me.Name}: {e.Message}";
             if (started) await SendResult(new BatchResult(why, e is TransferException { Retry: true }));
@@ -480,6 +491,7 @@ internal sealed class TransferNode : IDisposable
         {
             lock (_lock)
             {
+                _cancelReceive.Remove(id);
                 if (key is not null) _receiving.Remove(key);
                 if (_clipboardReceive == cts) _clipboardReceive = null;
             }
@@ -496,6 +508,14 @@ internal sealed class TransferNode : IDisposable
             }
             catch (SocketException) { }
         }
+    }
+
+    /// <summary>Stops one incoming transfer and tells the sender not to try again.</summary>
+    public void CancelReceive(Guid id)
+    {
+        Action? cancel;
+        lock (_lock) cancel = _cancelReceive.GetValueOrDefault(id);
+        cancel?.Invoke();
     }
 
     public void Dispose()

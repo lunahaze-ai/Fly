@@ -1,8 +1,13 @@
+using System.Windows.Forms;
+
 namespace FlickFile;
 
 internal static class Program
 {
-    /// <summary>--profile NAME runs a separate copy with its own settings and pairing, for testing on one computer.</summary>
+    /// <summary>
+    /// --background starts in the tray without a window (used at login). --wait lets a closing copy finish first.
+    /// --profile NAME runs a separate copy with its own settings and pairing, for testing on one computer.
+    /// </summary>
     [STAThread]
     private static int Main(string[] args)
     {
@@ -13,17 +18,34 @@ internal static class Program
             if (i + 1 >= args.Length || args[i + 1].Length > 32 || !args[i + 1].All(char.IsAsciiLetterOrDigit)) return 2;
             profile = args[i + 1].ToLowerInvariant();
         }
-        using var single = new Mutex(true, $@"Local\FlickFile-{profile}", out bool first);
-        if (!first) return 0; // already in the tray
+        bool background = args.Contains("--background");
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\FlickFile-{profile}-show");
+        using var single = new Mutex(false, $@"Local\FlickFile-{profile}");
+        try
+        {
+            if (!single.WaitOne(args.Contains("--wait") ? 10_000 : 0))
+            {
+                if (!background) show.Set(); // already running: bring its window forward
+                return 0;
+            }
+        }
+        catch (AbandonedMutexException) { } // the last copy was killed; the mutex is ours now
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => MessageBox.Show(e.Exception.ToString(), "FlickFile error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        try { Application.Run(new App(profile)); }
+        try
+        {
+            var app = new App(profile, background);
+            var wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => app.PostOpen(), null, Timeout.Infinite, false);
+            Application.Run(app);
+            wait.Unregister(null);
+        }
         catch (Exception e)
         {
             MessageBox.Show(e.ToString(), "FlickFile couldn't start", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+        finally { single.ReleaseMutex(); }
         return 0;
     }
 }

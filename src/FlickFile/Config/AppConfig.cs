@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace FlickFile;
 
 internal enum Edge { Left, Right, Top, Bottom }
+internal enum ThemeChoice { System, Light, Dark }
 
 internal sealed class AppConfig
 {
@@ -16,6 +17,7 @@ internal sealed class AppConfig
     public bool StartWithWindows { get; set; } = true;
     public bool ShowOverlay { get; set; } = true;
     public bool Sounds { get; set; } = true;
+    public ThemeChoice Theme { get; set; }
     public bool ClipboardSync { get; set; } = true;
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
@@ -25,7 +27,8 @@ internal sealed class AppConfig
 
 internal sealed record PeerRecord(Guid DeviceId, string MachineName, string LastIp, int Port, DateTime PairedAt, DateTime LastSeen);
 internal sealed class PeerFile { public List<PeerRecord> Peers { get; set; } = []; }
-internal sealed record HistoryEntry(DateTime Time, bool Sent, string Peer, string What, long Bytes, string? Error);
+internal sealed record HistoryEntry(DateTime Time, bool Sent, string Peer, string What, long Bytes, string? Error,
+    BatchKind Kind = BatchKind.Files, List<string>? Paths = null);
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AppConfig)), JsonSerializable(typeof(PeerFile)), JsonSerializable(typeof(List<HistoryEntry>))]
@@ -51,6 +54,9 @@ internal sealed class Store(string folder)
     public void SavePeer(PeerRecord? p) => Write("peers.json", new PeerFile { Peers = p is null ? [] : [p] }, ConfigJson.Default.PeerFile);
     public List<HistoryEntry> LoadHistory() => Read("history.json", ConfigJson.Default.ListHistoryEntry) ?? [];
 
+    public event Action? HistoryChanged;
+    public void ClearHistory() { Write("history.json", [], ConfigJson.Default.ListHistoryEntry); HistoryChanged?.Invoke(); }
+
     public void AddHistory(HistoryEntry e)
     {
         lock (_lock)
@@ -59,6 +65,7 @@ internal sealed class Store(string folder)
             h.Insert(0, e);
             Write("history.json", h.Take(50).ToList(), ConfigJson.Default.ListHistoryEntry);
         }
+        HistoryChanged?.Invoke();
     }
 
     private T? Read<T>(string name, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class

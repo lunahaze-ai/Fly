@@ -34,7 +34,7 @@ internal sealed class DiscoveryService(Identity me, int port, Func<IPAddress?> k
         }
         catch (SocketException e)
         {
-            Problem = $"Discovery is off: UDP port {port} can't be opened ({e.SocketErrorCode}). Pair by IP address, or change the port in Settings.";
+            Problem = $"FlickFile can't look for computers because port {port} isn't available ({e.SocketErrorCode}). Connect by address, or choose a different discovery port in Settings.";
             return;
         }
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
