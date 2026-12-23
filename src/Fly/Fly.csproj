@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF draws the panel. It is loaded only when the panel first opens. -->
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\Fly.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Fly</RootNamespace>
+    <Version>0.2.0</Version>
+    <Product>Fly</Product>
+    <AssemblyTitle>Fly</AssemblyTitle>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <!-- Not compressed: that would save 58 MB on disk but cost about 70 MB of memory. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WinForms and WPF share many type names, so each file says which one it uses. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <Resource Include="Assets\Fly.ico" />
+    <EmbeddedResource Include="Assets\Fly.ico" LogicalName="Fly.ico" />
+  </ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Fly.Tests" /></ItemGroup>
+</Project>

@@ -1,8 +1,8 @@
 # Starts the published exe under a temporary profile and measures startup, memory and idle CPU.
-param([string]$Exe = "$PSScriptRoot\..\publish\FlickFile.exe")
-$dir = "$env:APPDATA\FlickFile-smoke"
+param([string]$Exe = "$PSScriptRoot\..\publish\Fly.exe")
+$dir = "$env:APPDATA\Fly-smoke"
 if (Test-Path $dir) { throw "exists already: $dir" }
-$inbox = Join-Path $env:TEMP 'FlickFileTests\smoke-inbox'
+$inbox = Join-Path $env:TEMP 'FlyTests\smoke-inbox'
 New-Item -ItemType Directory $dir | Out-Null
 try {
   [IO.File]::WriteAllText("$dir\config.json", (@{receive_folder=$inbox;transfer_port=52636;discovery_port=52635;show_overlay=$false;clipboard_sync=$false;start_with_windows=$false} | ConvertTo-Json))
