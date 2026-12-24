@@ -1,6 +1,6 @@
 # Fly
 
-Copy files, text or a picture on one computer (Ctrl+C), paste on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. Works next to Deskflow, which shares the mouse and keyboard.
+Copy files, text or a picture on one computer (Ctrl+C), paste on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. It can also share one mouse and keyboard between them (a trial).
 
 ## Set up
 
@@ -43,8 +43,8 @@ Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the
 
 Fly can move the mouse and keyboard to the other computer, as Deskflow does. It is off until you turn it on.
 
-1. Quit Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs.
-2. In Settings on both computers, turn on **Share mouse and keyboard** and choose where the other computer is. If it is on the right for one, choose left on the other.
+1. Stop Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs. On Windows, Deskflow is a service that starts again with Windows, so closing its window isn't enough. In PowerShell as administrator: `Stop-Service Deskflow; Set-Service Deskflow -StartupType Manual`.
+2. In Settings on both computers, turn on **Share mouse and keyboard**. On one of them, choose where the other computer is; that one follows by itself.
 3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace on either keyboard brings it back.
 
 The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Settings shows how long a round trip takes.
@@ -53,9 +53,11 @@ The paired computer can then type and click on this one. If the connection drops
 
 Under Wayland, Ctrl+Alt+Backspace works only on the keyboard whose mouse is in use, not on the Linux computer that is being controlled. There, use the orange symbol.
 
+The lock screen of a Linux computer can't be controlled from the other one: the mouse goes back when it is locked.
+
 **Windows lock screen, UAC prompts and administrator windows:** Windows keeps normal programs away from these. To control them on a Windows computer, open Settings there and choose **Set up** next to **Lock screen and UAC prompts**. Windows asks for permission, then both computers show a code to compare. This also works on the sign-in screen after a restart. It can't send Ctrl+Alt+Del.
 
-This installs a small service, a copy of Fly in `C:\Program Files\Fly`. The service has a key of its own that only Windows and administrators can read, and accepts input only from the paired computer. Other programs on your computer can't use it to confirm a UAC prompt. But whoever controls the paired computer can, so set it up only if you trust that computer as much as this one. Updates of Fly don't change the service; Settings says when it needs one. **Remove** takes everything away again.
+This installs a small service, a copy of Fly in `C:\Program Files\Fly Guard`. The service has a key of its own that only Windows and administrators can read, and accepts input only from the paired computer. Other programs on your computer can't use it to confirm a UAC prompt. But whoever controls the paired computer can, so set it up only if you trust that computer as much as this one. Updates of Fly don't change the service; Settings says when it needs one. While Fly is closed, the service rests until Fly or the computer starts again. **Remove** takes everything away again.
 
 Without it, the mouse goes back when the controlled computer is locked or shows a UAC prompt. While an administrator window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
 

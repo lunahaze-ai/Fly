@@ -56,6 +56,7 @@
                     <!-- Paired -->
                     <StackPanel IsVisible="{Binding Paired}">
                         <DockPanel Margin="16,0,8,0" ToolTip.Tip="Ctrl+C here, Ctrl+V on the other computer"><ToggleSwitch IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" /><TextBlock Text="Share the clipboard" VerticalAlignment="Center" /></DockPanel>
+                        <TextBlock Classes="caption" Text="{Binding InputTrouble, StringFormat='Mouse and keyboard: {0}'}" Margin="16,2,16,6" IsVisible="{Binding InputTrouble, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" />
                         <DockPanel Margin="16,6,8,4" IsVisible="{Binding PendingTitle, Converter={StaticResource Show}}">
                             <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding DismissPending}" AutomationProperties.Name="Don't send the large copy"><Path Classes="icon" Data="{StaticResource Close}" /></Button>
                             <Button DockPanel.Dock="Right" Classes="accent" Content="Send" Command="{Binding SendPending}" Margin="10,0,2,0" AutomationProperties.Name="Send the large copy" />
@@ -104,16 +105,19 @@
                     <DockPanel Margin="8,8,8,4"><Button Classes="icon" Command="{Binding Back}" AutomationProperties.Name="Back"><Path Classes="icon" Data="{StaticResource BackArrow}" /></Button><TextBlock Classes="strong" Text="Settings" VerticalAlignment="Center" Margin="6,0" /></DockPanel>
                     <ScrollViewer x:Name="SettingsScroll" MaxHeight="480">
                         <StackPanel Margin="16,0,16,12">
-                            <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>
+                            <DockPanel Classes="row" IsVisible="{Binding Paired}"><Button DockPanel.Dock="Right" Content="Unpair" Margin="12,0,0,0" Command="{Binding AskRemove}" /><StackPanel><TextBlock Classes="line" Text="{Binding Peer}" /><TextBlock Classes="caption" Text="Paired and encrypted" /></StackPanel></DockPanel>
+                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" IsVisible="{Binding Paired}" />
                             <DockPanel Classes="row" ToolTip.Tip="Move the pointer over the screen edge to use the other computer. It can use this one, too."><ToggleSwitch IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard, a trial" /><TextBlock Text="Share mouse and keyboard (trial)" /></DockPanel>
                             <StackPanel IsVisible="{Binding ShareInput}">
                                 <DockPanel Classes="row"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeerSide}" AutomationProperties.Name="Where the other computer is"><ComboBoxItem Content="On the left" /><ComboBoxItem Content="On the right" /><ComboBoxItem Content="Above" /><ComboBoxItem Content="Below" /></ComboBox><TextBlock Text="Other computer" /></DockPanel>
                                 <TextBlock Classes="caption" Text="{Binding InputStatus}" Margin="0,0,0,8" />
                             </StackPanel>
+                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" />
+                            <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>
                             <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Change" Margin="12,0,0,0" Command="{Binding PickReceiveFolder}" AutomationProperties.Name="Change where files are saved" /><StackPanel><TextBlock Text="Save files to" /><TextBlock Classes="caption line" Text="{Binding ReceiveFolder}" ToolTip.Tip="{Binding ReceiveFolder}" /></StackPanel></DockPanel>
-                            <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start when you log in" /><TextBlock Text="Start when you log in" /></DockPanel>
                             <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding ArrivalSound}" AutomationProperties.Name="Sound when files arrive" /><TextBlock Text="Sound when files arrive" /></DockPanel>
-                            <DockPanel Classes="row" IsVisible="{Binding Paired}"><Button DockPanel.Dock="Right" Content="Unpair" Margin="12,0,0,0" Command="{Binding AskRemove}" /><StackPanel><TextBlock Classes="line" Text="{Binding Peer}" /><TextBlock Classes="caption" Text="Paired and encrypted" /></StackPanel></DockPanel>
+                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" />
+                            <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start when you log in" /><TextBlock Text="Start when you log in" /></DockPanel>
                             <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding AutoUpdate}" AutomationProperties.Name="Update automatically" /><TextBlock Text="Update automatically" /></DockPanel>
                             <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="{Binding UpdateButton}" Margin="12,0,0,0" Command="{Binding UpdateNow}" IsVisible="{Binding UpdateButton, Converter={StaticResource Show}}" /><StackPanel><TextBlock Text="{Binding Version}" /><TextBlock Classes="caption" Text="{Binding UpdateText}" IsVisible="{Binding UpdateText, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" /></StackPanel></DockPanel>
                             <Button Classes="plain" HorizontalAlignment="Left" Margin="-8,2,0,0" Content="Network options" Command="{Binding ShowNetwork}" IsVisible="{Binding !Network}" />

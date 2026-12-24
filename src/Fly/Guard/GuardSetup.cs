@@ -17,7 +17,7 @@ namespace Fly;
 /// </summary>
 internal static class GuardSetup
 {
-    private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Fly");
+    private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Fly Guard"); // not "Fly": the user may keep the app itself there
     private static string Exe => Path.Combine(Folder, "Fly.exe");
     private const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FlyGuard";
     private const string Title = "Fly on the lock screen";
@@ -181,10 +181,13 @@ internal sealed class GuardClient : IGuard
         return k is not null;
     }
 
-    public (string Text, string? Button) State(PeerRecord peer) => Describe(_installed, _state, peer);
+    public (string? Text, string? Button) State(PeerRecord? peer, bool share) => Describe(_installed, _state, peer, share);
 
-    internal static (string, string?) Describe(bool installed, GuardState? s, PeerRecord peer) => (installed, s) switch
+    /// <summary>Whatever else is off, an installed guard can always be removed.</summary>
+    internal static (string?, string?) Describe(bool installed, GuardState? s, PeerRecord? peer, bool share) => (installed, s) switch
     {
+        (false, _) when peer is null || !share => (null, null),
+        (true, _) when peer is null || !share => ("Not in use", "Remove"),
         (false, _) => ($"{peer.MachineName} can't type there yet", "Set up"),
         (true, null) => ("Starting…", "Remove"),
         (true, { } x) when x.Peer != peer.DeviceId => ("Set up for another computer", "Set up"),
@@ -193,7 +196,7 @@ internal sealed class GuardClient : IGuard
         _ => ($"Waiting for {peer.MachineName}", "Remove"),
     };
 
-    public bool NeedsPairing => !_installed || _state is { } s && (s.Peer != _wish?.Peer || s.Version != Guard.Version);
+    public bool NeedsPairing => !_installed || _wish is { Share: true } w && w.Peer != default && _state is { } s && (s.Peer != w.Peer || s.Version != Guard.Version);
 
     public void Tell(PeerRecord? p, bool share)
     {
@@ -240,17 +243,19 @@ internal sealed class GuardClient : IGuard
         {
             using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, address is null ? "--guard-remove" : $"--guard-setup {address} {me.DeviceId} {peer}") { UseShellExecute = true, Verb = "runas" });
             p?.WaitForExit();
+            if (p?.ExitCode == 3) throw new TransferException("The codes weren't confirmed on both computers.");
         }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { } // the user said no
-        _installed = Installed();
-        _changed.Release();
+        finally { _installed = Installed(); _changed.Release(); }
     });
+
+    /// <summary>On another thread, because this one waits.</summary>
+    internal static bool SayQuit(GuardWish w, string pipe = GuardHelper.Pipe) => Task.Run(() => AskAsync(w with { Quit = true }, default, pipe)).Wait(1500);
 
     /// <summary>Fly closes, so the guard rests until Fly is back or the computer restarts.</summary>
     public void Dispose()
     {
         _stop.Cancel();
-        if (_installed && _wish is { } w && !Environment.HasShutdownStarted)
-            try { AskAsync(w with { Quit = true }, default).Wait(1000); } catch (AggregateException) { }
+        if (_installed && _wish is { } w) SayQuit(w);
     }
 }

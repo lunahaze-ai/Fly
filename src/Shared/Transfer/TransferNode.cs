@@ -6,6 +6,9 @@ using System.Text.Json;
 
 namespace Fly;
 
+/// <summary>Why a computer doesn't let itself be used.</summary>
+internal enum NoInput : byte { Off, Rival, Permission }
+
 internal sealed record PairingPrompt(string PeerName, string Code, CancellationToken Cancelled, bool Guard = false);
 internal sealed record ReceivedBatch(BatchKind Kind, string Title, List<string> Paths, long Bytes, string Peer);
 
@@ -236,6 +239,10 @@ internal sealed class TransferNode : IDisposable
                 case Msg.Content:
                     await ReceiveContentAsync(ch, JsonSerializer.Deserialize(payload.Span, WireJson.Default.ContentHead) ?? throw new ProtocolException("Bad clipboard content."));
                     break;
+                case Msg.Side when payload.Length == 1 && payload.Span[0] < 4:
+                    SideTold?.Invoke((Edge)payload.Span[0]);
+                    await ch.SendAsync(Msg.Pong, default, t.Token);
+                    break;
                 case Msg.GuardSetup: // its pairing may ask here now; nobody else on the network can make the question pop up
                     Interlocked.Exchange(ref _guardUntil, Environment.TickCount64 + 120_000);
                     await ch.SendAsync(Msg.Pong, default, t.Token);
@@ -331,12 +338,12 @@ internal sealed class TransferNode : IDisposable
         catch (OperationCanceledException) { }
     }
 
-    private async Task NotifyAsync(Msg type)
+    private async Task NotifyAsync(Msg type, ReadOnlyMemory<byte> payload = default)
     {
         using var ch = await OpenSessionAsync(_stop.Token);
         using var t = Timeout(HandshakeTimeout, default);
         using var close = ch.CloseOn(t.Token);
-        await ch.SendAsync(type, default, t.Token);
+        await ch.SendAsync(type, payload, t.Token);
         await ch.ExpectAsync(Msg.Pong, t.Token);
     }
 
@@ -357,7 +364,17 @@ internal sealed class TransferNode : IDisposable
 
     /// <summary>Who plays the other computer's mouse and keyboard here; null while the user doesn't want that. Asked again for every message.</summary>
     public Func<InputTarget?>? AcceptInput { get; set; }
+    public Func<NoInput>? WhyNoInput { get; set; }
     private CancellationTokenSource? _inputSession;
+
+    /// <summary>The user of the other computer chose where this one is, seen from there.</summary>
+    public event Action<Edge>? SideTold;
+    /// <summary>So that the choice has to be made on one computer only. An older version ignores it.</summary>
+    public async Task TellSideAsync(Edge side)
+    {
+        try { await NotifyAsync(Msg.Side, new[] { (byte)side }); }
+        catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException) { }
+    }
 
     /// <summary>A connection that carries input events until one side closes it.</summary>
     public async Task<SecureChannel> OpenInputAsync(CancellationToken ct)
@@ -368,8 +385,14 @@ internal sealed class TransferNode : IDisposable
             using var t = Timeout(HandshakeTimeout, ct);
             using var close = ch.CloseOn(t.Token);
             await ch.SendAsync(Msg.Input, default, t.Token);
-            var (type, _) = await ch.ReceiveAsync(t.Token);
-            return type == Msg.Pong ? ch : throw new TransferException("Turn it on in Fly on the other computer too");
+            var (type, why) = await ch.ReceiveAsync(t.Token);
+            if (type == Msg.Pong) return ch;
+            throw new TransferException((why.Length > 0 ? (NoInput)why.Span[0] : NoInput.Off) switch
+            {
+                NoInput.Rival => "Deskflow or a similar program is running on the other computer. Stop it there first.",
+                NoInput.Permission => "The other computer still needs a permission. Its Settings say which.",
+                _ => "Turn it on in Fly on the other computer too",
+            });
         }
         catch (EndOfStreamException) { ch.Dispose(); throw new TransferException("The other computer needs this version of Fly"); }
         catch { ch.Dispose(); throw; }
@@ -378,7 +401,7 @@ internal sealed class TransferNode : IDisposable
     private async Task ServeInputAsync(SecureChannel ch, Guid from)
     {
         InputTarget? Allowed() => Peer?.DeviceId == from ? AcceptInput?.Invoke() : null;
-        if (Allowed() is not { } target) { await ch.SendAsync(Msg.InputRefused, default, _stop.Token); return; }
+        if (Allowed() is not { } target) { await ch.SendAsync(Msg.InputRefused, new[] { (byte)(WhyNoInput?.Invoke() ?? NoInput.Off) }, _stop.Token); return; }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         lock (_lock) { _inputSession?.Cancel(); _inputSession = cts; } // a reconnect replaces the old one
         using var close = ch.CloseOn(cts.Token);

@@ -76,6 +76,7 @@ internal sealed class App : ApplicationContext, IShell
         Item("Open received files", _core.OpenReceiveFolder);
         m.Add(new ToolStripSeparator());
         m.Add(new ToolStripMenuItem("Share the clipboard", null, (_, _) => Model.ClipboardSync = !Model.ClipboardSync) { Checked = _core.Config.ClipboardSync });
+        if (_core.Link != Link.Unpaired) m.Add(new ToolStripMenuItem("Share mouse and keyboard", null, (_, _) => Model.ShareInput = !Model.ShareInput) { Checked = _core.Config.ShareInput });
         m.Add(new ToolStripSeparator());
         Item("Quit Fly", ExitThread);
         foreach (ToolStripItem i in m) if (i is ToolStripMenuItem) i.Padding = new Padding(0, 4, 8, 4);

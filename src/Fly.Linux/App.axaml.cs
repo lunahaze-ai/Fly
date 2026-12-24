@@ -19,7 +19,7 @@ internal sealed partial class App : Application, IShell
     private Desktop _desktop = null!;
     private TrayIcon _tray = null!;
     private MainWindow? _window;
-    private (Link, string, bool) _menuShows;
+    private (Link, string, bool, bool) _menuShows;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -77,7 +77,7 @@ internal sealed partial class App : Application, IShell
         if (_tray.Icon != icon) _tray.Icon = icon;
         text = $"{_core.Model.Version}: {text}";
         if (_tray.ToolTipText != text) _tray.ToolTipText = text;
-        var shows = (_core.Link, _core.PeerName, _core.Config.ClipboardSync);
+        var shows = (_core.Link, _core.PeerName, _core.Config.ClipboardSync, _core.Config.ShareInput);
         if (shows == _menuShows && _tray.Menu!.Items.Count > 0) return;
         _menuShows = shows;
         var m = _tray.Menu!.Items;
@@ -91,6 +91,12 @@ internal sealed partial class App : Application, IShell
         var share = new NativeMenuItem("Share the clipboard") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = _core.Config.ClipboardSync };
         share.Click += (_, _) => _core.Model.ClipboardSync = !_core.Model.ClipboardSync;
         m.Add(share);
+        if (_core.Link != Link.Unpaired)
+        {
+            var mouse = new NativeMenuItem("Share mouse and keyboard") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = _core.Config.ShareInput };
+            mouse.Click += (_, _) => _core.Model.ShareInput = !_core.Model.ShareInput;
+            m.Add(mouse);
+        }
         m.Add(new NativeMenuItemSeparator());
         Item("Quit Fly", Quit);
 

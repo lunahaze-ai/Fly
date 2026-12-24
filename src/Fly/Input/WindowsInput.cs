@@ -96,6 +96,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     /// <summary>Windows drops a hook without a word when it once answers too late. Then input is seen by Windows, but not here.</summary>
     private void CheckHooks()
     {
+        if (_source is { Away: true } && Environment.TickCount64 - _heard < 2000) KeepAwake();
         if (_source is { Away: true } && (!OnDesktop || !SeesKeys)) { Interrupted?.Invoke(); return; }
         var idle = SystemSetup.Idle().TotalMilliseconds;
         if (Environment.TickCount64 - idle < _heard + 1500) return;
@@ -235,8 +236,23 @@ internal sealed unsafe class WindowsInput : IInputSystem
     private static int Here(int code) =>
         KeyCode.Scan(code) != 0 && MapVirtualKey((uint)(KeyCode.Scan(code) | (KeyCode.Extended(code) ? 0xE000 : 0)), 3) is not 0 and var vk ? (int)vk : KeyCode.Vk(code);
 
+    private long _awake;
+
+    /// <summary>
+    /// Counts as use for the screen's and the computer's own timers. Made-up input doesn't turn a dark screen on, and input
+    /// that goes to the other computer may not keep this one awake.
+    /// </summary>
+    private void KeepAwake()
+    {
+        long now = Environment.TickCount64;
+        if (now - _awake < 5000 && _awake != 0) return;
+        _awake = now;
+        SetThreadExecutionState(3);
+    }
+
     public bool MoveTo(int x, int y)
     {
+        KeepAwake();
         var (nx, ny) = Absolute(x, y, Screens.Bounds);
         return Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 });
     }
@@ -315,6 +331,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     [DllImport("kernel32")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("advapi32", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [DllImport("advapi32", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int kind, byte* data, int size, out int needed);
+    [DllImport("kernel32")] private static extern uint SetThreadExecutionState(uint what);
     [DllImport("user32")] private static extern bool GetCursorPos(out Point p);
     [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] private static extern IntPtr CreateCursor(IntPtr module, int hotX, int hotY, int width, int height, byte[] and, byte[] xor);

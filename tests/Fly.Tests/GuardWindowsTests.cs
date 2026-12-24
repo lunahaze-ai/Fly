@@ -44,6 +44,14 @@ public class GuardWindowsTests
             await Say(new(false, peer, "10.0.0.2", 52526));
         }
         Assert.Equal("False 10.0.0.2:52526", saved[^1]);
+        await Say(new(true, peer, "10.0.0.2", 52526));
+        Assert.True(w.Share);
+        // Quitting happens on the UI thread, which waits and does nothing else meanwhile.
+        bool said = false;
+        var ui = new Thread(() => { SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext()); said = GuardClient.SayQuit(new(true, peer, "10.0.0.2", 52526), name); });
+        ui.Start(); ui.Join();
+        Assert.True(said);
+        Assert.False(w.Share);
         stop.Cancel();
         await serve;
     }
@@ -77,10 +85,15 @@ public class GuardWindowsTests
     [Fact] public void SettingsSayWhatIsMissing()
     {
         var p = new PeerRecord(Guid.NewGuid(), "LAPTOP-B", "", 0, default, default);
-        Assert.Equal("Set up", GuardClient.Describe(false, null, p).Item2);
-        Assert.Equal(("LAPTOP-B can type there", "Remove"), GuardClient.Describe(true, new(Guard.Version, p.DeviceId, true), p));
-        Assert.Equal("Update", GuardClient.Describe(true, new(Guard.Version + 1, p.DeviceId, true), p).Item2);
-        Assert.Equal("Set up", GuardClient.Describe(true, new(Guard.Version, Guid.NewGuid(), false), p).Item2);
+        Assert.Equal("Set up", GuardClient.Describe(false, null, p, true).Item2);
+        Assert.Null(GuardClient.Describe(false, null, null, true).Item1);
+        Assert.Null(GuardClient.Describe(false, null, p, false).Item1);
+        // It can be removed even when nothing is paired or shared.
+        Assert.Equal("Remove", GuardClient.Describe(true, null, null, true).Item2);
+        Assert.Equal("Remove", GuardClient.Describe(true, new(Guard.Version, p.DeviceId, false), p, false).Item2);
+        Assert.Equal(("LAPTOP-B can type there", "Remove"), GuardClient.Describe(true, new(Guard.Version, p.DeviceId, true), p, true));
+        Assert.Equal("Update", GuardClient.Describe(true, new(Guard.Version + 1, p.DeviceId, true), p, true).Item2);
+        Assert.Equal("Set up", GuardClient.Describe(true, new(Guard.Version, Guid.NewGuid(), false), p, true).Item2);
         Assert.Equal(2, GuardSetup.Install(["not an address", "x", "y"]));
         Assert.Equal(2, GuardHelper.Run("x")); // only for the system
         Assert.Equal(1, GuardService.Run()); // only when Windows starts it

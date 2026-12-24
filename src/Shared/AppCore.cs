@@ -42,8 +42,8 @@ internal interface IShell
 /// <summary>Installs and watches the <see cref="Fly.Guard"/> of this computer.</summary>
 internal interface IGuard : IDisposable
 {
-    /// <summary>For the settings page: a line, and what the button does, if there is one.</summary>
-    (string Text, string? Button) State(PeerRecord peer);
+    /// <summary>For the settings page: a line, and what the button does. No text: nothing to show.</summary>
+    (string? Text, string? Button) State(PeerRecord? peer, bool share);
     /// <summary>What the user wants now. The guard hears of it soon.</summary>
     void Tell(PeerRecord? peer, bool share);
     bool NeedsPairing { get; }
@@ -97,6 +97,8 @@ internal sealed class AppCore : IHost, IDisposable
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
         _node.CopyStamp = () => _clip.LocalCopies;
         _node.ContentReceived += (c, stamp) => Post(() => _clip.OnContent(c, stamp));
+        _side = SharedSide;
+        _node.SideTold += s => Post(() => OnSide(s));
         if (_shell.Input is { } input) _input = new InputLink(_node, input, Config);
         if (AppUpdate.Create(profile, testFeed) is { } updater)
             _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null || _input?.InUse == true,
@@ -143,10 +145,11 @@ internal sealed class AppCore : IHost, IDisposable
         if (Model.Link != Link) Refresh(); // the other computer went out of reach
         _update?.Tick();
         Model.InputStatus = _input?.Status;
+        Model.InputTrouble = Link == Link.Connected ? _input?.Trouble : null;
         if (_shell.Guard is not { } guard) return;
         guard.Tell(_node.Peer, Config.ShareInput);
         if (_changingGuard) return;
-        (Model.GuardText, Model.GuardButton) = _node.Peer is { } p ? guard.State(p) : (null, null);
+        (Model.GuardText, Model.GuardButton) = guard.State(_node.Peer, Config.ShareInput);
     }
 
     private void Post(Action a) => _shell.Post(() => { if (!_stop.IsCancellationRequested) a(); });
@@ -297,9 +300,33 @@ internal sealed class AppCore : IHost, IDisposable
     public void SendPending() => _clip.SendPending();
     public void DismissPending() => _clip.DismissPending();
 
+    private readonly SemaphoreSlim _telling = new(1);
+    private Edge? _side; // what the other computer knows, as far as this one can tell
+    private Edge? SharedSide => Config.ShareInput ? Config.PeerSide : null;
+
+    /// <summary>The user chose where the other computer is, or turned sharing on. There, this one is on the opposite side.</summary>
+    private async void TellSide()
+    {
+        if (_side == SharedSide) return;
+        if ((_side = SharedSide) is null || !_node.Online) return;
+        await _telling.WaitAsync(); // in turn, and always the latest choice
+        try { if (SharedSide is { } now) await Task.Run(() => _node.TellSideAsync(now)); }
+        finally { _telling.Release(); }
+    }
+
+    private void OnSide(Edge theirs)
+    {
+        Config.PeerSide = ScreenMap.Opposite(theirs);
+        _side = SharedSide;
+        _store.SaveConfig(Config);
+        _input?.Apply(); // on Wayland the edge is set at the desktop
+        Model.SideChanged();
+    }
+
     public void ConfigChanged()
     {
         _store.SaveConfig(Config);
+        TellSide();
         _input?.Apply();
         if (_profile == "default") ApplyAutoStart();
         _shell.ApplyLook();
@@ -319,13 +346,13 @@ internal sealed class AppCore : IHost, IDisposable
     private bool _changingGuard;
     public async void ChangeGuard()
     {
-        if (_changingGuard || _shell.Guard is not { } guard || _node.Peer is not { } peer) return;
+        if (_changingGuard || _shell.Guard is not { } guard || _node.Peer is null && guard.NeedsPairing) return;
         _changingGuard = true;
         (Model.GuardText, Model.GuardButton) = ("Waiting for you to allow it…", null);
         try
         {
             var address = guard.NeedsPairing ? await Task.Run(_node.AnnounceGuardAsync) : null;
-            await guard.ChangeAsync(address, _node.Me, peer.DeviceId);
+            await guard.ChangeAsync(address, _node.Me, _node.Peer?.DeviceId ?? default);
         }
         catch (Exception) when (_stop.IsCancellationRequested) { }
         catch (Exception e) { _shell.Notify("The lock screen wasn't changed", e.Message, OpenPanel); }

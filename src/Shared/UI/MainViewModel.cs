@@ -255,6 +255,10 @@ internal sealed class MainViewModel : Observable
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
     public string? InputStatus { get; set => Set(ref field, value); }
+    /// <summary>For the first page: sharing is on, but something is in its way.</summary>
+    public string? InputTrouble { get; set => Set(ref field, value); }
+    /// <summary>The user set the side on the other computer.</summary>
+    public void SideChanged() => Raise(nameof(PeerSide));
     /// <summary>About the lock screen and UAC prompts here. Null where that can't be set up.</summary>
     public string? GuardText { get; set => Set(ref field, value); }
     public string? GuardButton { get; set => Set(ref field, value); }

@@ -43,6 +43,8 @@ internal sealed class InputLink : IDisposable
         get => _config.ShareInput && _system.Problem is { } p ? p : Source.Blocked && _connected ? "An administrator window is in front. Click another window, then the mouse can cross." : field;
         private set;
     } = "";
+    /// <summary>What keeps the mouse from crossing although the other computer is in reach, or null.</summary>
+    public string? Trouble => !_config.ShareInput ? null : _system.Problem ?? (_connected || !_node.Online || Status.Length == 0 ? null : Status);
     public bool InUse => Source.Away || Target.Active;
 
     public InputLink(TransferNode node, IInputSystem system, AppConfig config)
@@ -53,6 +55,7 @@ internal sealed class InputLink : IDisposable
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
+        node.WhyNoInput = () => !config.ShareInput ? NoInput.Off : system.Rival() is not null ? NoInput.Rival : NoInput.Permission;
         node.AcceptGuard = UseGuardAsync;
         Apply();
         _ = Task.Run(RunAsync);
@@ -120,7 +123,7 @@ internal sealed class InputLink : IDisposable
             try
             {
                 if (!_config.ShareInput) Status = "";
-                else if (_system.Rival() is { } rival) Status = $"Quit {rival} first. Two programs can't share the mouse.";
+                else if (_system.Rival() is { } rival) Status = $"{rival} is running. Stop it on this computer first, so that the two don't fight over the mouse.";
                 else if (guard is not null) await SessionAsync(guard.Channel);
                 else if (!_node.Online) Status = "Waiting for the other computer";
                 else await SessionAsync();

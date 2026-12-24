@@ -285,9 +285,12 @@ public class InputTests
         t.B.Other = "Deskflow";
         await Task.Delay(2000);
         Assert.False(t.A.Push(t.La.Source, 5, 0));
-        Assert.Contains("Quit Deskflow", t.Lb.Status);
+        Assert.Contains("Deskflow is running", t.Lb.Status);
+        await Until(() => t.La.Status.Contains("Stop it there"), "A says why");
+        Assert.Contains("Stop it there", t.La.Trouble);
         t.B.Other = null;
         await Until(() => t.La.Status.StartsWith("Ready"), "ready once Deskflow is gone");
+        Assert.Null(t.La.Trouble);
         await t.Cross();
         t.La.Source.Key(Shift, true, 0);
         await Until(() => t.B.Down.Count == 1, "key down on B");
@@ -298,6 +301,29 @@ public class InputTests
         t.A.Push(t.La.Source, 5, 0);
         await Task.Delay(300);
         Assert.False(t.Lb.Target.Active);
+    }
+
+    [Fact] public async Task TheSideIsChosenOnOneComputer()
+    {
+        using var p = await new Pair().Connect();
+        var told = new ConcurrentQueue<Edge>();
+        p.B.SideTold += told.Enqueue;
+        foreach (var e in Enum.GetValues<Edge>()) await p.A.TellSideAsync(e);
+        Assert.Equal(Enum.GetValues<Edge>(), told);
+        p.B.RemovePeer();
+        await p.A.TellSideAsync(Edge.Left); // fails without a word
+        Assert.Equal(4, told.Count);
+    }
+
+    /// <summary>It is asked while the pointer moves, so it must not hold anything up.</summary>
+    [Fact] public void LookingForRivalsTakesNoTime()
+    {
+        Rivals.Find();
+        Thread.Sleep(3100);
+        var t = Stopwatch.StartNew();
+        for (int i = 0; i < 1000; i++) Rivals.Find();
+        Assert.InRange(t.ElapsedMilliseconds, 0, 4);
+        Assert.Equal(Rivals.Search(), Rivals.Find());
     }
 
     [Fact] public async Task EitherComputerCanEndTheVisit()
