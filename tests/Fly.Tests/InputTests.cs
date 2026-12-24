@@ -8,7 +8,7 @@ public class InputTests
 {
     private const int A = 0x41 << 16 | 0x1E, Ctrl = 0xA2 << 16 | 0x1D, Alt = 0xA4 << 16 | 0x38, Backspace = 0x08 << 16 | 0x0E, Shift = 0xA0 << 16 | 0x2A;
 
-    private sealed class Computer(params ScreenRect[] screens) : IInputSystem
+    internal sealed class Computer(params ScreenRect[] screens) : IInputSystem
     {
         public readonly ConcurrentQueue<string> Log = new();
         public readonly ConcurrentDictionary<int, bool> Down = new();
@@ -32,6 +32,7 @@ public class InputTests
         public void Unpark(int x, int y) { Hidden = false; Position = (x, y); }
         public void Listen(InputSource? s) { }
         public string? Rival() => Other;
+        public bool CanPlay { get; set; } = true;
         public void Dispose() { }
 
         /// <summary>What the hook does with a real movement.</summary>

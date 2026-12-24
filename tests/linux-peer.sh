@@ -7,7 +7,7 @@ set -u
 W=$(mktemp -d); pids=(); mkdir -p $W/.config/Fly $W/run; chmod 700 $W/run
 trap 'kill "${pids[@]}" 2>/dev/null; sleep .3; rm -rf "$W"' EXIT
 export HOME=$W XDG_RUNTIME_DIR=$W/run DISPLAY=127.0.0.1:95; unset WAYLAND_DISPLAY
-echo "{\"receive_folder\":\"$W/Fly\",\"transfer_port\":41603,\"discovery_port\":41526,\"auto_update\":false}" > $W/.config/Fly/config.json
+echo "{\"receive_folder\":\"$W/Fly\",\"transfer_port\":41603,\"discovery_port\":41526,\"auto_update\":false,\"share_input\":true}" > $W/.config/Fly/config.json
 Xvfb :95 -listen tcp -nolisten unix -ac -screen 0 900x700x24 -extension GLX >/dev/null 2>&1 & pids+=($!)
 until xdotool getmouselocation >/dev/null 2>&1; do sleep .1; done
 openbox --sm-disable >/dev/null 2>&1 & pids+=($!)
@@ -35,6 +35,7 @@ wait_for "Fly took the copy over" 'xclip -selection clipboard -o -t Fly.Origin'
 wait_for "text from Windows" '[ "$(xclip -selection clipboard -o -t UTF8_STRING)" = "$(printf "ünï 文件\nfrom Windows")" ]'
 [ "$(xclip -selection clipboard -o -t text/html)" = "<b>ünï</b>" ] || fail "HTML"
 printf 'from Linux\n文件' | xclip -selection clipboard -i -t UTF8_STRING; echo "text is right on Linux"
+wait_for "mouse from Windows" 'xdotool getmouselocation | grep -q "x:246 "'; echo "the mouse from Windows is right on Linux"
 sleep 3
 cpu() { awk '{print $14+$15}' /proc/$(pgrep -fx "$1")/stat; }
 c=$(cpu "$1"); sleep 10; echo "idle: $(( ($(cpu "$1") - c) * 10 )) ms of CPU in 10 s, $(( $(ps -o rss= -p $(pgrep -fx "$1")) / 1024 )) MB"

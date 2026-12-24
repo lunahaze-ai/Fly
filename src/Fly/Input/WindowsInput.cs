@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -13,7 +12,6 @@ namespace Fly;
 /// </summary>
 internal sealed unsafe class WindowsInput : IInputSystem
 {
-    private static readonly string[] Rivals = ["deskflow-core", "synergy-core", "synergys", "synergyc", "barriers", "barrierc", "input-leaps", "input-leapc", "MouseWithoutBorders", "PowerToys.MouseWithoutBorders"];
     private readonly Lock _lock = new();
     private volatile InputSource? _source;
     private volatile ScreenMap? _screens;
@@ -25,17 +23,6 @@ internal sealed unsafe class WindowsInput : IInputSystem
 
     public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom))]);
     public (int X, int Y) Position => GetCursorPos(out var p) ? (p.X, p.Y) : (0, 0);
-
-    public string? Rival()
-    {
-        string? found = null;
-        foreach (var p in Process.GetProcesses())
-        {
-            if (found is null && Rivals.Contains(p.ProcessName, StringComparer.OrdinalIgnoreCase)) found = p.ProcessName.Split('-')[0] is var n && n.Equals("deskflow", StringComparison.OrdinalIgnoreCase) ? "Deskflow" : p.ProcessName;
-            p.Dispose();
-        }
-        return found;
-    }
 
     // ---- the real mouse and keyboard ----
 

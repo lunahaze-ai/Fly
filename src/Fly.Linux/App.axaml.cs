@@ -150,7 +150,7 @@ internal sealed partial class App : Application, IShell
     /// </summary>
     public TimeSpan Idle() => TimeSpan.MaxValue;
 
-    public IInputSystem? Input => null; // Windows only, so far
+    public IInputSystem? Input => field ??= LinuxInput.Open(AppCore.SettingsFolder(Program.Profile));
     public void Quit()
     {
         _window?.Exit();

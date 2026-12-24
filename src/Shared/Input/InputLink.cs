@@ -34,7 +34,7 @@ internal sealed class InputLink : IDisposable
     /// <summary>One line for the settings page.</summary>
     public string Status
     {
-        get => Source.Blocked && _connected ? "An administrator window is in front. Click another window, then the mouse can cross." : field;
+        get => _config.ShareInput && _system.Problem is { } p ? p : Source.Blocked && _connected ? "An administrator window is in front. Click another window, then the mouse can cross." : field;
         private set;
     } = "";
     public bool InUse => Source.Away || Target.Active;
@@ -46,7 +46,7 @@ internal sealed class InputLink : IDisposable
         Target = new InputTarget(system, () => Source.Away || !config.ShareInput, Source.Holds);
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
-        node.AcceptInput = () => config.ShareInput && system.Rival() is null ? Target : null;
+        node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
         Apply();
         _ = Task.Run(RunAsync);
     }

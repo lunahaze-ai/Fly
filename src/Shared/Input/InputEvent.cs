@@ -42,7 +42,8 @@ internal readonly record struct InputEvent(InputKind Kind, int A = 0, int B = 0)
 /// <summary>A key by its place on the keyboard, so that each computer applies its own layout, and by its Windows number for keys that have no place.</summary>
 internal static class KeyCode
 {
-    public static int Make(int scan, bool extended, int vk) => scan & 0xFF | (extended ? 0x100 : 0) | (vk & 0xFF) << 16;
+    /// <summary>Windows marks the right Shift key as extended, but no keyboard sends it that way, and playing it like that does nothing.</summary>
+    public static int Make(int scan, bool extended, int vk) => scan & 0xFF | (extended && vk != 0xA1 ? 0x100 : 0) | (vk & 0xFF) << 16;
     public static int Scan(int code) => code & 0xFF;
     public static bool Extended(int code) => (code & 0x100) != 0;
     public static int Vk(int code) => code >> 16 & 0xFF;
@@ -71,6 +72,10 @@ internal interface IInputSystem : IDisposable
     void Unpark(int x, int y);
     /// <summary>Passes the real mouse and keyboard to the source from now on; null stops it.</summary>
     void Listen(InputSource? source);
+    /// <summary>What is missing before this works, for the settings page, or null.</summary>
+    string? Problem => null;
+    /// <summary>Whether the system lets this program move the pointer and type.</summary>
+    bool CanPlay => true;
     /// <summary>Another program that does the same thing, or null.</summary>
-    string? Rival();
+    string? Rival() => Rivals.Find();
 }

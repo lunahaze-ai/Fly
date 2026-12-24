@@ -39,5 +39,18 @@ public class LinuxPeerTests
         for (int i = 0; i < 500 && texts.IsEmpty; i++) await Task.Delay(20);
         Assert.True(texts.TryDequeue(out var t), "no text came back from Linux");
         Assert.Equal("from Linux\r\n文件", t.WindowsText);
+
+        // The mouse goes to Linux and comes back over the same edge.
+        var mouse = new InputTests.Computer();
+        using var link = new InputLink(p.A, mouse, new AppConfig { ShareInput = true });
+        async Task Until(Func<bool> f, string what) { for (int i = 0; i < 400; i++) { if (f()) return; await Task.Delay(20); } Assert.Fail($"{what}: {link.Status}"); }
+        await Until(() => link.Status.StartsWith("Ready"), "input");
+        mouse.Position = (999, 400);
+        Assert.True(mouse.Push(link.Source, 5, 0));
+        for (int i = 0; i < 123; i++) mouse.Push(link.Source, 2, 0);
+        await Task.Delay(1500); // Linux looks where the pointer is
+        Assert.True(link.Source.Away);
+        mouse.Push(link.Source, -400, 0);
+        await Until(() => !link.Source.Away, "back from Linux");
     }
 }

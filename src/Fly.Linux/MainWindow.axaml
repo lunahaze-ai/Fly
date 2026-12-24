@@ -105,6 +105,11 @@
                     <ScrollViewer x:Name="SettingsScroll" MaxHeight="480">
                         <StackPanel Margin="16,0,16,12">
                             <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>
+                            <DockPanel Classes="row" ToolTip.Tip="Move the pointer over the screen edge to use the other computer. It can use this one, too."><ToggleSwitch IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard, a trial" /><TextBlock Text="Share mouse and keyboard (trial)" /></DockPanel>
+                            <StackPanel IsVisible="{Binding ShareInput}">
+                                <DockPanel Classes="row"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeerSide}" AutomationProperties.Name="Where the other computer is"><ComboBoxItem Content="On the left" /><ComboBoxItem Content="On the right" /><ComboBoxItem Content="Above" /><ComboBoxItem Content="Below" /></ComboBox><TextBlock Text="Other computer" /></DockPanel>
+                                <TextBlock Classes="caption" Text="{Binding InputStatus}" Margin="0,0,0,8" />
+                            </StackPanel>
                             <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Change" Margin="12,0,0,0" Command="{Binding PickReceiveFolder}" AutomationProperties.Name="Change where files are saved" /><StackPanel><TextBlock Text="Save files to" /><TextBlock Classes="caption line" Text="{Binding ReceiveFolder}" ToolTip.Tip="{Binding ReceiveFolder}" /></StackPanel></DockPanel>
                             <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start when you log in" /><TextBlock Text="Start when you log in" /></DockPanel>
                             <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding ArrivalSound}" AutomationProperties.Name="Sound when files arrive" /><TextBlock Text="Sound when files arrive" /></DockPanel>

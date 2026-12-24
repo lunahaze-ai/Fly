@@ -11,6 +11,9 @@ internal sealed class ScreenMap(IReadOnlyList<ScreenRect> screens)
 {
     public ScreenRect Bounds { get; } = new(screens.Min(s => s.Left), screens.Min(s => s.Top), screens.Max(s => s.Right), screens.Max(s => s.Bottom));
 
+    public IReadOnlyList<ScreenRect> Screens => screens;
+    public bool Same(IReadOnlyList<ScreenRect> other) => screens.SequenceEqual(other);
+
     public static Edge Opposite(Edge e) => e switch { Edge.Left => Edge.Right, Edge.Right => Edge.Left, Edge.Top => Edge.Bottom, _ => Edge.Top };
 
     /// <summary>
@@ -61,7 +64,26 @@ internal sealed class ScreenMap(IReadOnlyList<ScreenRect> screens)
         };
     }
 
-    private (int, int) Nearest(int x, int y) =>
+    public (int X, int Y) Nearest(int x, int y) =>
         screens.Select(s => (X: Math.Clamp(x, s.Left, s.Right - 1), Y: Math.Clamp(y, s.Top, s.Bottom - 1)))
             .MinBy(p => Math.Pow(p.X - x, 2) + Math.Pow(p.Y - y, 2));
+
+    /// <summary>The parts of an outer edge that lead nowhere else, as lines from (x1, y1) to (x2, y2). Right and bottom are the first pixels outside.</summary>
+    public IEnumerable<(int X1, int Y1, int X2, int Y2)> Borders(Edge way)
+    {
+        bool sideways = way is Edge.Left or Edge.Right;
+        foreach (var s in screens)
+        {
+            int at = way switch { Edge.Left => s.Left, Edge.Right => s.Right, Edge.Top => s.Top, _ => s.Bottom };
+            var (from, to) = sideways ? (s.Top, s.Bottom) : (s.Left, s.Right);
+            var blocked = screens.Where(o => way switch { Edge.Left => o.Left < s.Left, Edge.Right => o.Right > s.Right, Edge.Top => o.Top < s.Top, _ => o.Bottom > s.Bottom })
+                .Select(o => sideways ? (From: o.Top, To: o.Bottom) : (From: o.Left, To: o.Right)).OrderBy(o => o.From);
+            foreach (var b in blocked.Append((From: to, To: to)))
+            {
+                if (Math.Min(b.From, to) > from) yield return sideways ? (at, from, at, Math.Min(b.From, to) - 1) : (from, at, Math.Min(b.From, to) - 1, at);
+                from = Math.Max(from, b.To);
+                if (from >= to) break;
+            }
+        }
+    }
 }

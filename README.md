@@ -39,7 +39,7 @@ Fly shares the whole clipboard, so Deskflow no longer has to. You can turn off c
 
 Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts them back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
 
-## Mouse and keyboard (trial, Windows only)
+## Mouse and keyboard (trial)
 
 Fly can move the mouse and keyboard to the other computer, as Deskflow does. It is off until you turn it on.
 
@@ -49,7 +49,11 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 
 The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when either computer is locked, goes to sleep or shows a UAC prompt. Settings shows how long a round trip takes.
 
-Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator. While such a window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
+**Linux:** With Wayland, which Ubuntu uses, your desktop asks for permission. It needs GNOME 45 (Ubuntu 24.04) or Plasma 6.1. There are two questions: turn on the switch in each and choose **Share**. GNOME remembers the first answer; it asks the second one again each time Fly starts. While sharing is on, GNOME shows an orange symbol in the top bar; click it to stop. With X11 there are no questions.
+
+Under Wayland, Ctrl+Alt+Backspace works only on the keyboard whose mouse is in use, not on the Linux computer that is being controlled. There, use the orange symbol.
+
+**Windows:** Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator. While such a window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
 
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 
@@ -92,6 +96,7 @@ On Linux (the tests run on virtual screens of their own; see each script for wha
 ```bash
 dotnet publish tests/Fly.Linux.Tests -c Debug --self-contained -o publish/linux-tests
 tests/linux.sh publish/linux-tests
+tests/linux-wayland.sh publish/linux-tests  # needs gnome-shell and xdg-desktop-portal-gnome
 tests/linux-update.sh publish/linux/Fly NEWER_FLY
 tests/linux-peer.sh publish/linux/Fly    # Windows with Linux
 ```

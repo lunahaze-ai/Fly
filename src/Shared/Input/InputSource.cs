@@ -18,6 +18,12 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
 
     /// <summary>After a visit was cut short, the pointer stays here this long, or it would be gone again with the next movement.</summary>
     public int Rest { get; init; } = 1000;
+    /// <summary>The edge that leads to the other computer.</summary>
+    public Edge Way => edge();
+    /// <summary>The pointer could cross now.</summary>
+    public bool CanLeave => !Away && ready() && Environment.TickCount64 >= _restUntil;
+    /// <summary>Keys pressed on the other computer are still held.</summary>
+    public bool HoldsRemoteKeys { get { lock (_lock) return _remoteKeys.Count > 0; } }
     /// <summary>The pointer couldn't leave, because of the window in front.</summary>
     public bool Blocked { get; private set; }
 
