@@ -1,22 +1,26 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Fly;
 
 /// <summary>
-/// A ring around the pointer for half a second, to show on which computer it is now. Clicks go through it.
+/// The <see cref="Ripple"/> around the pointer, to show on which computer it is now. Clicks go through it.
 /// Under Wayland it goes through XWayland, and only when that has the same pixels as the desktop.
+/// Desktops that can't show see-through windows get a plain ring instead.
 /// </summary>
 internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) At, ScreenMap Screens)> where)
 {
-    private const int Lasts = 500;
-    private long _until;
+    private long _since;
     private int _shown;
+    private readonly Task<Ripple> _look = Task.Run(Look);
 
     public void Start()
     {
-        Interlocked.Exchange(ref _until, Environment.TickCount64 + Lasts);
+        Interlocked.Exchange(ref _since, Stopwatch.GetTimestamp());
         if (Interlocked.Exchange(ref _shown, 1) == 0) new Thread(() => { try { Show(); } catch (DllNotFoundException) { } finally { _shown = 0; } }) { IsBackground = true, Name = "Ring" }.Start();
     }
+
+    private double Time => Stopwatch.GetElapsedTime(Interlocked.Read(ref _since)).TotalMilliseconds / Ripple.Lasts;
 
     private void Show()
     {
@@ -25,35 +29,92 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         X.OwnDisplays[d] = true;
         try
         {
-            var root = X.XDefaultRootWindow(d);
             var (at, screens) = where();
             int number = XDefaultScreen(d);
             if (XDisplayWidth(d, number) != screens.Bounds.Right || XDisplayHeight(d, number) != screens.Bounds.Bottom) return;
-            int side = 44 * screens.ScaleAt(at.X, at.Y) / 100;
-            var w = X.XCreateSimpleWindow(d, root, at.X - side / 2, at.Y - side / 2, (uint)side, (uint)side, 0, 0, 0x3B82F6);
-            var a = stackalloc byte[112]; // XSetWindowAttributes; override_redirect at 88
-            *(int*)(a + 88) = 1;
-            XChangeWindowAttributes(d, w, 1 << 9, a);
-            // Blue between two white lines, so that it shows on light and on dark.
-            nint shape, colours;
-            fixed (byte* b = Bits(side, 0.25)) colours = XCreatePixmapFromBitmapData(d, w, b, (uint)side, (uint)side, 0x3B82F6, 0xFFFFFF, (uint)XDefaultDepth(d, number));
-            XSetWindowBackgroundPixmap(d, w, colours);
-            fixed (byte* b = Bits(side, 0)) shape = XCreateBitmapFromData(d, w, b, (uint)side, (uint)side);
-            XShapeCombineMask(d, w, 0, 0, 0, shape, 0);
-            XShapeCombineRectangles(d, w, 2, 0, 0, null, 0, 0, 0); // no place for clicks
-            nint opacity = X.XInternAtom(d, "_NET_WM_WINDOW_OPACITY", 0);
-            nint seen = unchecked((nint)(0xFFFFFFFFu * 0.6));
-            X.XChangeProperty(d, w, opacity, 6, 32, 0, (byte*)&seen, 1);
-            X.XMapRaised(d, w);
-            while (Environment.TickCount64 < Interlocked.Read(ref _until))
-            {
-                (at, _) = where();
-                XMoveWindow(d, w, at.X - side / 2, at.Y - side / 2);
-                X.XFlush(d);
-                Thread.Sleep(15);
-            }
+            double scale = screens.ScaleAt(at.X, at.Y) / 100.0;
+            var visual = stackalloc byte[64]; // XVisualInfo, which starts with the visual itself
+            bool clear = X.XGetSelectionOwner(d, X.XInternAtom(d, $"_NET_WM_CM_S{number}", 0)) != 0 && XMatchVisualInfo(d, number, 32, 4, visual) != 0;
+            var ripple = _look.Wait(150) ? _look.Result : new Ripple(Blue);
+            if (clear) Soft(d, *(nint*)visual, ripple, scale); else Plain(d, number, scale);
         }
         finally { X.OwnDisplays.TryRemove(d, out _); X.XCloseDisplay(d); } // takes the window along
+    }
+
+    private void Soft(IntPtr d, nint visual, Ripple ripple, double scale)
+    {
+        int side = Ripple.Side(scale);
+        var w = Window(d, side, 32, visual);
+        var pixels = new uint[side * side];
+        fixed (uint* p = pixels)
+        {
+            var gc = XCreateGC(d, w, 0, 0);
+            var image = XCreateImage(d, visual, 32, 2, 0, p, (uint)side, (uint)side, 32, 0);
+            Follow(d, w, side, () =>
+            {
+                ripple.Draw(Math.Min(1, Time), scale, pixels);
+                XPutImage(d, w, gc, image, 0, 0, 0, 0, (uint)side, (uint)side);
+            });
+            X.XFree(image); // only its head: the pixels are ours
+        }
+    }
+
+    private void Plain(IntPtr d, int number, double scale)
+    {
+        int side = (int)(40 * scale);
+        var w = Window(d, side, XDefaultDepth(d, number), XDefaultVisual(d, number));
+        // Blue between two white lines, so that it shows on light and on dark.
+        nint shape, colours;
+        fixed (byte* b = Bits(side, 0.25)) colours = XCreatePixmapFromBitmapData(d, w, b, (uint)side, (uint)side, Blue, 0xFFFFFF, (uint)XDefaultDepth(d, number));
+        XSetWindowBackgroundPixmap(d, w, colours);
+        fixed (byte* b = Bits(side, 0)) shape = XCreateBitmapFromData(d, w, b, (uint)side, (uint)side);
+        XShapeCombineMask(d, w, 0, 0, 0, shape, 0);
+        Follow(d, w, side, () => { });
+    }
+
+    private nint Window(IntPtr d, int side, int depth, nint visual)
+    {
+        var root = X.XDefaultRootWindow(d);
+        var a = stackalloc byte[112]; // XSetWindowAttributes: all zero is a see-through background and border
+        *(int*)(a + 88) = 1; // no window manager
+        *(nint*)(a + 96) = XCreateColormap(d, root, visual, 0);
+        var (at, _) = where();
+        var w = XCreateWindow(d, root, at.X - side / 2, at.Y - side / 2, (uint)side, (uint)side, 0, depth, 1, visual, 1 << 1 | 1 << 3 | 1 << 9 | 1 << 13, a);
+        XShapeCombineRectangles(d, w, 2, 0, 0, null, 0, 0, 0); // no place for clicks
+        return w;
+    }
+
+    private void Follow(IntPtr d, nint w, int side, Action draw)
+    {
+        X.XMapRaised(d, w);
+        while (Time < 1)
+        {
+            var (at, _) = where();
+            XMoveWindow(d, w, at.X - side / 2, at.Y - side / 2);
+            draw();
+            X.XFlush(d);
+            Thread.Sleep(12);
+        }
+    }
+
+    // ---- as the user wants it ----
+
+    private const int Blue = 0x3584E4;
+
+    /// <summary>GNOME's accent colour, which it has since version 47, and whether things may move.</summary>
+    private static Ripple Look() => new(Read("accent-color") switch
+    {
+        "teal" => 0x2190A4, "green" => 0x3A944A, "yellow" => 0xC88800, "orange" => 0xED5B00, "pink" => 0xD56199, "red" => 0xE62D42, "purple" => 0x9141AC, "slate" => 0x6F8396, _ => Blue,
+    }, Read("enable-animations") == "false");
+
+    private static string? Read(string key)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("gsettings", ["get", "org.gnome.desktop.interface", key]) { RedirectStandardOutput = true, RedirectStandardError = true });
+            return p?.StandardOutput.ReadToEnd().Trim().Trim('\'');
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return null; } // not GNOME
     }
 
     /// <summary>A circle, one bit for each pixel, rows filled up to whole bytes.</summary>
@@ -62,7 +123,7 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
     {
         int line = (side + 7) / 8;
         var bits = new byte[line * side];
-        double middle = (side - 1) / 2.0, thick = side / 9.0, outer = side / 2.0 - thick * less, inner = side / 2.0 - thick * (1 - less);
+        double middle = (side - 1) / 2.0, thick = side / 10.0, outer = side / 2.0 - thick * less, inner = side / 2.0 - thick * (1 - less);
         for (int y = 0; y < side; y++)
             for (int x = 0; x < side; x++)
                 if (Math.Sqrt((x - middle) * (x - middle) + (y - middle) * (y - middle)) is var r && r <= outer && r >= inner) bits[y * line + x / 8] |= (byte)(1 << x % 8);
@@ -73,12 +134,18 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
     [DllImport(Lib)] private static extern int XDefaultScreen(IntPtr d);
     [DllImport(Lib)] private static extern int XDisplayWidth(IntPtr d, int screen);
     [DllImport(Lib)] private static extern int XDisplayHeight(IntPtr d, int screen);
+    [DllImport(Lib)] private static extern int XDefaultDepth(IntPtr d, int screen);
+    [DllImport(Lib)] private static extern nint XDefaultVisual(IntPtr d, int screen);
+    [DllImport(Lib)] private static extern int XMatchVisualInfo(IntPtr d, int screen, int depth, int kind, byte* found);
+    [DllImport(Lib)] private static extern nint XCreateColormap(IntPtr d, nint w, nint visual, int all);
+    [DllImport(Lib)] private static extern nint XCreateWindow(IntPtr d, nint parent, int x, int y, uint w, uint h, uint border, int depth, uint kind, nint visual, nint which, byte* attributes);
+    [DllImport(Lib)] private static extern nint XCreateGC(IntPtr d, nint w, nint which, nint values);
+    [DllImport(Lib)] private static extern nint XCreateImage(IntPtr d, nint visual, uint depth, int format, int offset, uint* data, uint w, uint h, int pad, int line);
+    [DllImport(Lib)] private static extern int XPutImage(IntPtr d, nint w, nint gc, nint image, int fromX, int fromY, int x, int y, uint width, uint height);
     [DllImport(Lib)] private static extern int XMoveWindow(IntPtr d, nint w, int x, int y);
-    [DllImport(Lib)] private static extern int XChangeWindowAttributes(IntPtr d, nint w, nint mask, byte* a);
     [DllImport(Lib)] private static extern nint XCreateBitmapFromData(IntPtr d, nint w, byte* data, uint width, uint height);
     [DllImport(Lib)] private static extern nint XCreatePixmapFromBitmapData(IntPtr d, nint w, byte* data, uint width, uint height, nint on, nint off, uint depth);
     [DllImport(Lib)] private static extern int XSetWindowBackgroundPixmap(IntPtr d, nint w, nint pixmap);
-    [DllImport(Lib)] private static extern int XDefaultDepth(IntPtr d, int screen);
     [DllImport(Ext)] private static extern void XShapeCombineMask(IntPtr d, nint w, int kind, int x, int y, nint bitmap, int how);
     [DllImport(Ext)] private static extern void XShapeCombineRectangles(IntPtr d, nint w, int kind, int x, int y, void* rectangles, int count, int how, int order);
 }

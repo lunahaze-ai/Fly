@@ -219,7 +219,7 @@ public class DesktopInputTests
         var t = new InputTarget(w, () => false);
         void Play(InputKind k, int a = 0, int b = 0) => Assert.Null(t.Play(new(k, a, b)));
         Play(InputKind.Enter, 32768, (int)Edge.Left + 4);
-        await Task.Delay(150);
+        await Task.Delay(250);
         await hand.Picture($"{shots}/ring.png");
         await At(1279, 399, 0, "came in on the right");
         for (int i = 0; i < 100; i++) Play(InputKind.Move, -5, i % 2);

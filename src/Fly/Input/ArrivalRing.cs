@@ -1,21 +1,21 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Fly;
 
 /// <summary>
-/// A faint ring around the pointer that fades within half a second, to show on which computer it is now.
-/// Clicks go through it, and it never becomes active. Lives on the thread of the input hook, so it draws only once.
+/// The <see cref="Ripple"/> around the pointer, to show on which computer it is now. Clicks go through it, and it never
+/// becomes active. Lives on the thread of the input hook, so everything here has to be quick.
 /// </summary>
 internal sealed unsafe class ArrivalRing : Form
 {
-    private const int Lasts = 500, Strength = 170;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 10 };
     private long _since;
-    private int _dpi, _side;
+    private Ripple _ripple;
+    private double _scale;
+    private int _side;
+    private uint* _pixels;
     private IntPtr _bitmap, _dc, _old;
 
     public ArrivalRing()
@@ -25,8 +25,8 @@ internal sealed unsafe class ArrivalRing : Form
         _timer.Tick += (_, _) => Step();
         // Now, because the first arrival, and with it the mouse, shouldn't wait for it.
         _ = Handle;
-        GetCursorPos(out var at);
-        Draw(DpiAt(at));
+        Prepare();
+        _ripple.Draw(0.5, _scale, new(_pixels, _side * _side));
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -36,51 +36,40 @@ internal sealed unsafe class ArrivalRing : Form
 
     internal void ShowNow()
     {
-        _since = Environment.TickCount64;
-        GetCursorPos(out var at);
-        Draw(DpiAt(at));
+        Prepare();
+        _since = System.Diagnostics.Stopwatch.GetTimestamp();
         Step();
         ShowWindow(Handle, 8); // without making it active
         _timer.Start();
     }
 
-    private static int DpiAt(Point p) => GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out int dpi, out _) == 0 ? dpi : 96;
-
     private void Step()
     {
-        double t = (Environment.TickCount64 - _since) / (double)Lasts;
+        double t = System.Diagnostics.Stopwatch.GetElapsedTime(_since).TotalMilliseconds / Ripple.Lasts;
         if (t >= 1) { _timer.Stop(); ShowWindow(Handle, 0); return; }
+        _ripple.Draw(t, _scale, new(_pixels, _side * _side));
         GetCursorPos(out var p);
         var to = new Point(p.X - _side / 2, p.Y - _side / 2);
         var size = new Size(_side, _side);
         var from = Point.Empty;
-        int blend = (int)(Strength * (1 - t * t)) << 16 | 1 << 24;
+        int blend = 255 << 16 | 1 << 24;
         UpdateLayeredWindow(Handle, 0, &to, &size, _dc, &from, 0, &blend, 2);
     }
 
-    internal static Bitmap Picture(int dpi)
+    /// <summary>For the screen that the pointer is on, and as the user wants it now.</summary>
+    private void Prepare()
     {
-        float k = dpi / 96f;
-        int side = (int)(44 * k);
-        var b = new Bitmap(side, side, PixelFormat.Format32bppPArgb);
-        using var g = Graphics.FromImage(b);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        // Two colours, so that it shows on light and on dark.
-        using var white = new Pen(Color.White, 5 * k);
-        using var blue = new Pen(SystemTheme.Accent(false), 2.5f * k);
-        var r = new RectangleF(4 * k, 4 * k, side - 8 * k, side - 8 * k);
-        g.DrawEllipse(white, r);
-        g.DrawEllipse(blue, r);
-        return b;
-    }
-
-    private void Draw(int dpi)
-    {
-        if (dpi == _dpi) return;
+        bool strong = SystemInformation.HighContrast;
+        int moves = 1;
+        SystemParametersInfo(0x1042, 0, &moves, 0); // "Animation effects" in the Windows settings
+        _ripple = new Ripple((strong ? SystemColors.Highlight : SystemTheme.Accent(false)).ToArgb() & 0xFFFFFF, moves == 0, strong);
+        GetCursorPos(out var at);
+        double scale = GetDpiForMonitor(MonitorFromPoint(at, 2), 0, out int dpi, out _) == 0 ? dpi / 96.0 : 1;
+        if (scale == _scale) return;
         Free();
-        using var b = Picture(dpi);
-        (_dpi, _side) = (dpi, b.Width);
-        _bitmap = b.GetHbitmap(Color.FromArgb(0));
+        (_scale, _side) = (scale, Ripple.Side(scale));
+        var head = new BitmapHead { Size = 40, Width = _side, Height = -_side, Planes = 1, Bits = 32 };
+        _bitmap = CreateDIBSection(0, &head, 0, out _pixels, 0, 0);
         _dc = CreateCompatibleDC(0);
         _old = SelectObject(_dc, _bitmap);
     }
@@ -96,11 +85,14 @@ internal sealed unsafe class ArrivalRing : Form
 
     protected override void Dispose(bool all) { if (all) _timer.Dispose(); base.Dispose(all); Free(); }
 
+    [StructLayout(LayoutKind.Sequential, Size = 40)] private struct BitmapHead { public int Size, Width, Height; public short Planes, Bits; }
     [DllImport("user32")] private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr screen, Point* to, Size* size, IntPtr dc, Point* from, int key, int* blend, int flags);
     [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32")] private static extern bool GetCursorPos(out Point p);
     [DllImport("user32")] private static extern IntPtr MonitorFromPoint(Point p, uint flags);
+    [DllImport("user32", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int number, int* value, int how);
     [DllImport("shcore")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out int x, out int y);
+    [DllImport("gdi32")] private static extern IntPtr CreateDIBSection(IntPtr dc, BitmapHead* head, uint use, out uint* bits, IntPtr section, uint offset);
     [DllImport("gdi32")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
     [DllImport("gdi32")] private static extern bool DeleteDC(IntPtr dc);

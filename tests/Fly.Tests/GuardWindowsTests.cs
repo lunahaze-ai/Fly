@@ -99,7 +99,7 @@ public class GuardWindowsTests
                 Assert.InRange(clock.ElapsedMilliseconds, 0, 30); // the input hook shares its thread
                 Assert.True(IsWindowVisible(ring.Handle));
                 while (clock.ElapsedMilliseconds < 1500 && IsWindowVisible(ring.Handle)) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
-                Assert.InRange(clock.ElapsedMilliseconds, 400, 900);
+                Assert.InRange(clock.ElapsedMilliseconds, 600, 1100);
                 ring.ShowNow(); // and once more
                 Assert.True(IsWindowVisible(ring.Handle));
             }
@@ -108,11 +108,44 @@ public class GuardWindowsTests
         t.Start(); t.Join();
         CloseDesktop(d);
         Assert.Null(failed);
-        using var sheet = new System.Drawing.Bitmap(320, 100);
+    }
+
+    /// <summary>Rows: white, grey, black and a picture-like background; at 100 and 200 percent. For looking at.</summary>
+    [Fact] public void RipplePictures()
+    {
+        double[] at = [0.03, 0.08, 0.15, 0.25, 0.4, 0.55, 0.7, 0.85];
+        using var sheet = new System.Drawing.Bitmap(at.Length * 152, 4 * 152 + 80);
         using var g = System.Drawing.Graphics.FromImage(sheet);
-        g.Clear(System.Drawing.Color.White); g.FillRectangle(System.Drawing.Brushes.Black, 160, 0, 160, 100);
-        foreach (int x in new[] { 10, 170 }) { using var one = ArrivalRing.Picture(96); using var two = ArrivalRing.Picture(144); g.DrawImage(one, x, 20, one.Width, one.Height); g.DrawImage(two, x + 60, 15, two.Width, two.Height); }
-        sheet.Save(Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName, "Ring.png"));
+        System.Drawing.Color[] back = [System.Drawing.Color.White, System.Drawing.Color.FromArgb(128, 128, 128), System.Drawing.Color.FromArgb(24, 24, 24), System.Drawing.Color.FromArgb(16, 92, 160)];
+        for (int row = 0; row < 5; row++)
+        {
+            using var brush = new System.Drawing.SolidBrush(back[row % 4]);
+            g.FillRectangle(brush, 0, row * 152, sheet.Width, 152);
+            for (int i = 0; i < at.Length; i++)
+            {
+                double scale = row == 4 ? 1 : 2;
+                int side = Ripple.Side(scale);
+                var pixels = new uint[side * side];
+                var accent = SystemTheme.Accent(false);
+                new Ripple(accent.ToArgb() & 0xFFFFFF).Draw(at[i], scale, pixels);
+                Assert.All(pixels, p => Assert.True((p >> 16 & 255) <= p >> 24 && (p >> 8 & 255) <= p >> 24 && (p & 255) <= p >> 24)); // or it would glow in wrong colours
+                for (int e = 0; e < side; e++) Assert.True(pixels[e] >> 24 == 0 && pixels[e * side] >> 24 == 0, "cut off at the edge");
+                using var one = new System.Drawing.Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                var d = one.LockBits(new(0, 0, side, side), System.Drawing.Imaging.ImageLockMode.WriteOnly, one.PixelFormat);
+                System.Runtime.InteropServices.Marshal.Copy((int[])(object)pixels, 0, d.Scan0, pixels.Length);
+                one.UnlockBits(d);
+                g.DrawImage(one, i * 152 + (152 - side) / 2, row * 152 + (row == 4 ? 2 : 0), side, side);
+            }
+        }
+        sheet.Save(Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName, "Ripple.png"));
+        // Nothing is left at the end, and drawing takes next to no time: the mouse waits for the thread that does it.
+        var last = new uint[Ripple.Side(2) * Ripple.Side(2)];
+        new Ripple(0xFF).Draw(1, 2, last);
+        Assert.All(last, p => Assert.Equal(0u, p));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 100; i++) new Ripple(0xFF).Draw(i / 100.0, 2, last);
+        Assert.InRange(clock.Elapsed.TotalMilliseconds / 100, 0, 3);
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "FlyTests", "ui", "ripple.txt"), $"{clock.Elapsed.TotalMilliseconds / 100:0.00} ms a frame at 200%");
     }
 
     [Fact] public void SettingsSayWhatIsMissing()
