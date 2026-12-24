@@ -8,7 +8,8 @@ export HOME=$W XDG_RUNTIME_DIR=$W/run DISPLAY=127.0.0.1:96; unset WAYLAND_DISPLA
 fail() { echo "FAILED: $*"; cat $W/log; exit 1; }
 cp "$1" $W/app/Fly; cp "$2" $W/web/Fly-linux-x64; chmod +x $W/app/Fly
 port=$((RANDOM % 20000 + 30000))
-echo "[{\"tag_name\":\"v99.0.0\",\"draft\":false,\"assets\":[{\"name\":\"Fly-linux-x64\",\"size\":$(stat -c %s "$2"),\"digest\":\"sha256:$(sha256sum "$2" | cut -d' ' -f1)\",\"browser_download_url\":\"http://127.0.0.1:$port/Fly-linux-x64\"}]}]" > $W/web/releases
+chmod +x $W/web/Fly-linux-x64; new=$($W/web/Fly-linux-x64 --version)
+echo "[{\"tag_name\":\"v${new#Fly }\",\"draft\":false,\"assets\":[{\"name\":\"Fly-linux-x64\",\"size\":$(stat -c %s "$2"),\"digest\":\"sha256:$(sha256sum "$2" | cut -d' ' -f1)\",\"browser_download_url\":\"http://127.0.0.1:$port/Fly-linux-x64\"}]}]" > $W/web/releases
 echo "{\"receive_folder\":\"$W/Fly\",\"transfer_port\":$((port+1)),\"discovery_port\":$((port+2)),\"clipboard_auto_limit_mb\":250}" > $W/.config/Fly-upd/config.json
 (cd $W/web && exec python3 -m http.server $port --bind 127.0.0.1 >/dev/null 2>&1) & pids+=($!)
 Xvfb :96 -listen tcp -nolisten unix -ac -screen 0 800x600x24 -extension GLX >/dev/null 2>&1 & pids+=($!)
