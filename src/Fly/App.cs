@@ -25,6 +25,7 @@ internal sealed class App : ApplicationContext, IHost
     private MainWindow? _window; // made when first opened: WPF is not even loaded before that
     private readonly AppUpdate? _update;
     private readonly Uri? _testFeed;
+    private volatile bool _panelOpen; // read by network threads
     private int _copiesAtReceive;
 
     public App(string profile, bool background, Uri? testFeed = null)
@@ -35,6 +36,7 @@ internal sealed class App : ApplicationContext, IHost
         _store = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Fly" + suffix));
         _store.ImportFrom(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlickFile" + suffix));
         _config = _store.LoadConfig();
+        _store.DeleteHistory();
         Directory.CreateDirectory(_config.ReceiveFolder);
         var staging = new StagingManager(Path.Combine(Path.GetTempPath(), "Fly" + suffix, "clipboard"));
         _node = new TransferNode(_config, _store, new CredentialStore(profile), Environment.MachineName + suffix, staging.Root);
@@ -53,7 +55,7 @@ internal sealed class App : ApplicationContext, IHost
         _tray.Menu.Opening += (_, _) => BuildMenu();
         BuildMenu(); // an empty menu would refuse to open
 
-        _node.AllowPairing = () => _node.Peer is null;
+        _node.AllowPairing = () => _node.Peer is null && _panelOpen; // nobody on the network can make the panel pop up
         _node.ConfirmPairing = p => OnUi(() => { Prepare(); _window!.Open(false); return Model.ShowCode(p); }).Unwrap();
         _node.PeerChanged += () => Post(Refresh);
         _node.Progress += s => Post(() => OnProgress(s));
@@ -61,7 +63,6 @@ internal sealed class App : ApplicationContext, IHost
         _node.Received += b => Post(() => OnReceived(b));
         _node.ReceiveFailed += (t, m) => Post(() => _tray.Notify($"Couldn't receive {t}", m, OpenWindow));
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
-        _store.HistoryChanged += () => Post(() => Model.SetHistory(_store.LoadHistory()));
         _refresh.Tick += (_, _) => { if (_window?.IsVisible == true && _node.Peer is null) FindPeers(); ShowOverlay(); _update?.Tick(); };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsSettings;
         if (AppUpdate.Create(profile, testFeed) is { } updater)
@@ -69,7 +70,6 @@ internal sealed class App : ApplicationContext, IHost
                 () => _window?.IsVisible == true, asked => StartAgain(asked), testFeed is not null);
         _refresh.Start();
         _node.Start();
-        Model.SetHistory(_store.LoadHistory());
         Model.Problem = _node.ListenProblem ?? _node.Discovery.Problem;
         if (_profile == "default") // test copies leave the system alone
         {
@@ -109,6 +109,7 @@ internal sealed class App : ApplicationContext, IHost
             Model.MyAddress = LocalAddress(_node.Me.Port);
             Model.Monitors = [.. Screen.AllScreens.Select((s, i) => s.Primary ? $"{i + 1} (main)" : $"{i + 1}")];
             _window = new MainWindow(Model, this);
+            _window.IsVisibleChanged += (_, _) => _panelOpen = _window.IsVisible;
         }
         FindPeers();
     }
@@ -215,20 +216,17 @@ internal sealed class App : ApplicationContext, IHost
         var ct = cts.Token;
         string peer = _node.Peer?.MachineName ?? "";
         Model.Transfers.Add(new TransferItem(id, true, paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items", peer, () => Cancel(id)));
-        bool listed = false;
         try
         {
             var batch = await Task.Run(() => SendBatch.Create(BatchKind.Files, paths, ct, id), ct);
-            listed = true;
             if (Model.Transfers.FirstOrDefault(t => t.Id == id) is { } item) item.Detail = "Waiting to start";
             await Task.Run(() => _node.SendAsync(batch, ct), ct);
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            // The engine records failures it saw; this one never reached it.
-            if (!listed) _store.AddHistory(new HistoryEntry(DateTime.Now, true, peer, paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items", 0, e.Message, BatchKind.Files, [.. paths]));
-            _tray.Notify("Couldn't send the files", e.Message, OpenWindow);
+            // There is no list of past transfers, so this is the place to try again. It continues where it stopped.
+            _tray.Notify($"Couldn't send {(paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items")}", $"{e.Message} Click to try again.", () => Send(paths));
         }
         finally { _sends.Remove(id); Forget(id); }
     }
@@ -280,7 +278,6 @@ internal sealed class App : ApplicationContext, IHost
 
     public void SendPending() => _clip.SendPending();
     public void DismissPending() => _clip.DismissPending();
-    public void ClearHistory() => _store.ClearHistory();
 
     public void ConfigChanged()
     {
@@ -337,7 +334,7 @@ internal sealed class App : ApplicationContext, IHost
         Process.Start(new ProcessStartInfo(_config.ReceiveFolder) { UseShellExecute = true })?.Dispose();
     }
 
-    public void Reveal(string path)
+    private void Reveal(string path)
     {
         if (Path.Exists(path)) Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
         else _tray.Notify("That file isn't there any more", "It was moved, renamed or deleted.");

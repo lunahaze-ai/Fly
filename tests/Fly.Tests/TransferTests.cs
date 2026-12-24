@@ -18,7 +18,6 @@ public class TransferTests
             Same(f, got);
             Assert.Equal(File.GetLastWriteTimeUtc(f), File.GetLastWriteTimeUtc(got));
         }
-        Assert.Null(p.StoreB.LoadHistory().Single().Error);
         Assert.Empty(Directory.GetDirectories(Path.Combine(p.Inbox, ReceiveBatch.WorkName)));
     }
 
@@ -119,7 +118,6 @@ public class TransferTests
         var e = await Assert.ThrowsAsync<TransferException>(() => p.Send(f).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("Cancelled on B.", e.Message);
         Assert.Empty(Directory.GetFiles(p.Inbox));
-        Assert.Equal("Cancelled", p.StoreB.LoadHistory().Single().Error);
     }
 
     [Fact, Trait("Category", "Speed")]

@@ -32,7 +32,6 @@
     <Style x:Key="Plain" TargetType="Button" BasedOn="{StaticResource ButtonBase}"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="Foreground" Value="{DynamicResource Text2}" /><Setter Property="Padding" Value="8,0" /></Style>
     <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource Plain}"><Setter Property="Foreground" Value="{DynamicResource AccentText}" /></Style>
     <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource Plain}"><Setter Property="FontFamily" Value="{StaticResource Icons}" /><Setter Property="FontSize" Value="14" /><Setter Property="Padding" Value="0" /><Setter Property="Width" Value="32" /><Setter Property="ToolTip" Value="{Binding (AutomationProperties.Name), RelativeSource={RelativeSource Self}}" /></Style>
-    <Style x:Key="Row" TargetType="Button" BasedOn="{StaticResource Plain}"><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="MinHeight" Value="36" /></Style>
 
     <Style x:Key="Switch" TargetType="CheckBox">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />

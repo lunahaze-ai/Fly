@@ -33,7 +33,7 @@ try {
   $now = @(Get-Copies); "new version is up $($gone.ElapsedMilliseconds) ms later: $($now.Count -eq 1 -and $now[0].Id -ne $first.Id)"
   "installed version: $(Get-Version $app), same file: $((Get-FileHash $app).Hash -eq (Get-FileHash $Newer).Hash)"
   "settings kept: $((Get-Content "$cfg\config.json" -Raw | ConvertFrom-Json).transfer_port -eq 52656)"
-  $w.Restart(); while ((Test-Path "$app.old") -and $w.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
+  $w.Restart(); while ((Test-Path "$app.old" -ErrorAction SilentlyContinue) -and $w.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
   "files: $((Get-ChildItem $dir -File).Name -join ', ')"
 } finally {
   Get-Copies | ForEach-Object { Stop-Process -Id $_.Id; $_.WaitForExit() }

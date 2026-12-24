@@ -133,7 +133,7 @@ internal static class Handshake
         {
             case StatusOk: return;
             case StatusUnknownPeer: throw new TransferException("The other computer isn't paired with this one. Pair them again.");
-            case StatusBusy: throw new TransferException("The other computer is already paired or busy pairing. Remove its current pairing in Settings there, then try again.");
+            case StatusBusy: throw new TransferException("Open Fly on the other computer, then try again. If it is paired with another computer, unpair it there first.");
             case StatusVersion: throw new TransferException("The two computers run different Fly versions.");
             default: throw new ProtocolException("Unknown reply.");
         }

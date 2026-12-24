@@ -67,7 +67,7 @@ internal partial class MainView : UserControl
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.Page):
-                ActivityScroll.ScrollToTop(); SettingsScroll.ScrollToTop();
+                SettingsScroll.ScrollToTop();
                 if (_vm!.Inner && IsKeyboardFocusWithin) Dispatcher.BeginInvoke(() => BackButton.Focus(), System.Windows.Threading.DispatcherPriority.Input);
                 break;
             case nameof(MainViewModel.ByAddress): Dispatcher.BeginInvoke(() => AddressBox.Focus(), System.Windows.Threading.DispatcherPriority.Input); break;
@@ -126,7 +126,7 @@ internal partial class MainView : UserControl
             e.Handled = true;
         }
         else if (_vm.Dialog || (mods & ModifierKeys.Control) == 0) return;
-        else if (e.Key == Key.OemComma) { _vm.Page = 2; e.Handled = true; }
+        else if (e.Key == Key.OemComma) { _vm.Page = 1; e.Handled = true; }
         else if (e.Key == Key.O && _vm.ShowSend) { if ((mods & ModifierKeys.Shift) != 0) Host?.PickFolder(); else Host?.PickFiles(); e.Handled = true; }
         else if (e.Key == Key.V && _vm.ShowSend && e.OriginalSource is not TextBox && Clipboard.ContainsFileDropList())
         { Host?.Send([.. Clipboard.GetFileDropList().Cast<string>()]); e.Handled = true; }

@@ -14,8 +14,8 @@ internal interface IHost
     void Pair(IPEndPoint address); void RemovePeer();
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
-    void OpenReceiveFolder(); void PickReceiveFolder(); void Reveal(string path);
-    void ConfigChanged(); void Restart(); void UpdateNow(); void ClearHistory();
+    void OpenReceiveFolder(); void PickReceiveFolder();
+    void ConfigChanged(); void Restart(); void UpdateNow();
 }
 
 internal abstract class Observable : INotifyPropertyChanged
@@ -79,38 +79,15 @@ internal sealed class TransferItem(Guid id, bool sending, string title, string p
     };
 }
 
-internal sealed class ActivityItem(HistoryEntry e, IHost host, DateTime now)
-{
-    private bool Cancelled => e.Error == "Cancelled";
-    private bool CanReveal => !e.Sent && e.Error is null && e.Paths is { Count: > 0 };
-    private string What => Cancelled ? "Cancelled" : Failed ? e.Sent ? $"Not sent to {e.Peer}" : $"Not received from {e.Peer}" : e.Sent ? $"Sent to {e.Peer}" : $"Received from {e.Peer}";
-
-    public string Title => e.What;
-    public bool Failed => e.Error is not null && !Cancelled;
-    public bool CanRetry => e.Sent && e.Error is not null && e.Kind == BatchKind.Files && e.Paths is { Count: > 0 };
-    public bool CanOpen => CanReveal || CanRetry;
-    public string Glyph => Failed ? "\uE7BA" : Cancelled ? "\uE711" : e.Sent ? "\uE74A" : "\uE74B";
-    public string Side => CanRetry ? "Send again" : Failed ? "Failed" : e.Time.ToString("t");
-    public string Tip => $"{Title}\n{What}, {Format.Bytes(e.Bytes)}, {e.Time:t}" + (Failed ? $"\n{e.Error}" : CanReveal ? "\nClick to show it in its folder" : "");
-    public string Spoken => $"{Title}. {What}, {e.Time:t}." + (Failed ? $" {e.Error}" : "") + (CanRetry ? " Send again" : CanReveal ? " Show in folder" : "");
-    public string Day => e.Time.Date == now.Date ? "Today" : e.Time.Date == now.Date.AddDays(-1) ? "Yesterday" : e.Time.ToString(e.Time.Year == now.Year ? "dddd, MMMM d" : "MMMM d, yyyy");
-    public ICommand Open { get; } = new Command(() =>
-    {
-        if (e.Paths is not { Count: > 0 } paths) return;
-        if (e.Sent) host.Send(paths); else host.Reveal(paths[0]);
-    });
-}
-
 /// <summary>Everything the window shows. It knows nothing about WPF, so the app can keep it current while the window is closed.</summary>
 internal sealed class MainViewModel : Observable
 {
     private readonly AppConfig _config;
     private readonly IHost _host;
-    private List<HistoryEntry> _history = [];
     private Link _link;
     private string _peer = "", _address = "";
     private string? _updateText, _updateButton, _pairError, _pendingTitle, _problem, _code, _codePeer, _portError;
-    private bool _connecting, _firewall, _confirmRemove, _confirmClear;
+    private bool _connecting, _firewall, _confirmRemove;
     private bool _byAddress, _network;
     private int _page;
     private string _transferPort, _discoveryPort;
@@ -135,16 +112,13 @@ internal sealed class MainViewModel : Observable
         ShowNetwork = new Command(() => Network = true);
         UpdateNow = new Command(host.UpdateNow);
         Hide = new Command(host.HideWindow);
-        OpenSettings = new Command(() => Page = 2);
+        OpenSettings = new Command(() => Page = 1);
         Back = new Command(() => Page = 0);
         CodesMatch = new Command(() => AnswerCode(true));
         CodesDiffer = new Command(() => AnswerCode(false));
-        ShowAll = new Command(() => Page = 1);
         AskRemove = new Command(() => ConfirmRemove = true);
-        AskClear = new Command(() => ConfirmClear = true);
         CloseDialog = new Command(Dismiss);
         Remove = new Command(() => { ConfirmRemove = false; host.RemovePeer(); Page = 0; });
-        Clear = new Command(() => { ConfirmClear = false; host.ClearHistory(); });
         ApplyPorts = new Command(SavePorts);
         Transfers.CollectionChanged += (_, _) => { Raise(nameof(Busy)); Raise(nameof(ShowSend)); };
     }
@@ -154,8 +128,6 @@ internal sealed class MainViewModel : Observable
     public string Version { get; } = $"Fly {typeof(MainViewModel).Assembly.GetName().Version?.ToString(3)}";
     public ObservableCollection<TransferItem> Transfers { get; } = [];
     public ObservableCollection<FoundPeer> Found { get; } = [];
-    public IReadOnlyList<ActivityItem> Recent { get; private set; } = [];
-    public IReadOnlyList<ActivityItem> Activity { get; private set; } = [];
 
     public ICommand PickFiles { get; }
     public ICommand PickFolder { get; }
@@ -174,20 +146,15 @@ internal sealed class MainViewModel : Observable
     public ICommand Back { get; }
     public ICommand CodesMatch { get; }
     public ICommand CodesDiffer { get; }
-    public ICommand ShowAll { get; }
     public ICommand AskRemove { get; }
-    public ICommand AskClear { get; }
     public ICommand CloseDialog { get; }
     public ICommand Remove { get; }
-    public ICommand Clear { get; }
     public ICommand ApplyPorts { get; }
 
     // ---- home ----
 
-    public int Page { get => _page; set { if (value >= 0) Set(ref _page, value, also: [nameof(Inner), nameof(PageTitle), nameof(CanClear)]); } }
+    public int Page { get => _page; set { if (value >= 0) Set(ref _page, value, also: [nameof(Inner)]); } }
     public bool Inner => _page != 0;
-    public string PageTitle => _page == 1 ? "Activity" : "Settings";
-    public bool CanClear => _page == 1 && HasHistory;
     public Link Link => _link;
     public string Peer => _peer;
     public bool Paired => _link != Link.Unpaired;
@@ -204,7 +171,7 @@ internal sealed class MainViewModel : Observable
     public bool Stays => !Paired || Code is not null;
 
     /// <summary>A newly opened panel starts at the beginning, without an old question. A pairing code stays.</summary>
-    public void Reset() { Page = 0; Network = false; ConfirmRemove = ConfirmClear = false; }
+    public void Reset() { Page = 0; Network = false; ConfirmRemove = false; }
 
     public void SetLink(Link link, string peer)
     {
@@ -270,25 +237,9 @@ internal sealed class MainViewModel : Observable
     // ---- dialogs ----
 
     public bool ConfirmRemove { get => _confirmRemove; private set => Set(ref _confirmRemove, value, also: nameof(Dialog)); }
-    public bool ConfirmClear { get => _confirmClear; private set => Set(ref _confirmClear, value, also: nameof(Dialog)); }
-    public bool Dialog => Code is not null || ConfirmRemove || ConfirmClear;
+    public bool Dialog => Code is not null || ConfirmRemove;
     /// <summary>Esc: always the safe answer.</summary>
-    public void Dismiss() { ConfirmRemove = ConfirmClear = false; if (Code is not null) AnswerCode(false); }
-
-    // ---- activity ----
-
-    public bool NoActivity => Activity.Count == 0;
-    public bool HasRecent => Recent.Count > 0;
-    public bool HasHistory => _history.Count > 0;
-    public void SetHistory(List<HistoryEntry> h) { _history = h; BuildActivity(); }
-
-    private void BuildActivity()
-    {
-        var all = _history.Select(e => new ActivityItem(e, _host, DateTime.Now)).ToList();
-        Recent = [.. all.Take(3)];
-        Activity = all;
-        foreach (var n in new[] { nameof(Recent), nameof(Activity), nameof(NoActivity), nameof(HasRecent), nameof(HasHistory), nameof(CanClear) }) Raise(n);
-    }
+    public void Dismiss() { ConfirmRemove = false; if (Code is not null) AnswerCode(false); }
 
     // ---- settings: saved as soon as they change ----
 

@@ -3,11 +3,10 @@ namespace Fly;
 /// <summary>The files and folders to send, listed once. Folders go as individual files with relative paths.</summary>
 internal sealed class SendBatch
 {
-    private SendBatch(Guid id, Offer offer, List<string> sources, List<string> paths, string title) => (Id, Offer, Sources, Paths, Title) = (id, offer, sources, paths, title);
+    private SendBatch(Guid id, Offer offer, List<string> sources, string title) => (Id, Offer, Sources, Title) = (id, offer, sources, title);
 
     public Guid Id { get; }
     /// <summary>What the user picked, for "Send again".</summary>
-    public List<string> Paths { get; }
 
     public Offer Offer { get; }
     /// <summary>Full source paths, in the same order as the offer's items.</summary>
@@ -35,7 +34,7 @@ internal sealed class SendBatch
         }
         if (items.Count == 0) throw new TransferException("Nothing to send.");
         var title = tops.Count == 1 ? tops[0] : $"{tops.Count} items";
-        return new SendBatch(id ?? Guid.NewGuid(), new Offer(kind, items), sources, picked, title);
+        return new SendBatch(id ?? Guid.NewGuid(), new Offer(kind, items), sources, title);
 
         void AddFile(FileInfo f, string rel)
         {

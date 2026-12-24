@@ -135,10 +135,20 @@ public class RealClipboardTests
         using var p = new Pair();
         var inbox = Path.Combine(p.Dir, "app-inbox");
         int port = Random.Shared.Next(20000, 60000);
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(cfg).FullName, "history.json"), "[]");
         new Store(cfg).SaveConfig(new AppConfig { ReceiveFolder = inbox, TransferPort = port, DiscoveryPort = port, ShowOverlay = false });
         var app = new App(Profile, true);
         try
         {
+            // While the panel is closed, a request is refused and shows nothing.
+            var refused = await Assert.ThrowsAsync<TransferException>(() => Task.Run(() => p.A.PairAsync(new(System.Net.IPAddress.Loopback, port), default)));
+            Assert.StartsWith("Open Fly on the other computer", refused.Message);
+            await Task.Delay(200);
+            Assert.Null(app.Model.Code);
+            Assert.Null(typeof(App).GetField("_window", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(app));
+
+            app.PostOpen();
+            await Task.Delay(1000);
             var pairing = Task.Run(() => p.A.PairAsync(new(System.Net.IPAddress.Loopback, port), default));
             await Until(() => app.Model.Code is not null, "pairing code");
             app.Model.CodesMatch.Execute(null);
@@ -157,7 +167,9 @@ public class RealClipboardTests
             await Until(() => File.Exists(got), "file sent from the app");
             Assert.Equal(File.ReadAllBytes(g), File.ReadAllBytes(got));
 
-            await Until(() => app.Model is { Link: Link.Connected, Peer: "A", Busy: false } && app.Model.Activity.Count == 2, "window shows the link and both transfers");
+            await Until(() => app.Model is { Link: Link.Connected, Peer: "A", Busy: false }, "window shows the link and no transfer");
+
+            Assert.Equal(["config.json", "peers.json"], Directory.GetFiles(cfg).Select(Path.GetFileName).Order()); // no record of transfers, and the old one is gone
 
             // Files copied by the user -> staged at the engine, through the app's clipboard wiring.
             var staged = new TaskCompletionSource<ReceivedBatch>();

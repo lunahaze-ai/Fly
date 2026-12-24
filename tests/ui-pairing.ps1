@@ -37,6 +37,10 @@ try {
     [void](Wait-For { Get-Root $ps[$i] } "window $n"); "window $n visible after $($sw.ElapsedMilliseconds) ms"; $i++
   }
   $a,$b = $ps
+  # B's panel is closed: the request is refused and B shows nothing.
+  $Ui::FromHandle([Win]::Find($b.Id,'Fly')).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); [void](Wait-For { [Win]::Find($b.Id,'Fly') -eq [IntPtr]::Zero } 'B closed')
+  Invoke-Named $a 'Pair with *uitestb'; [void](Wait-For { Find-Named $a 'Open Fly on the other computer*' } 'refusal'); "closed panel refuses, B stays hidden: $([Win]::Find($b.Id,'Fly') -eq [IntPtr]::Zero)"
+  Open-Panel $b 'uitestb'
   Invoke-Named $a 'Pair with *uitestb'
   $c1 = Wait-For { Find-Named $a 'Code *' } 'code on A'; $c2 = Wait-For { Find-Named $b 'Code *' } 'code on B'
   "same code on both: $($c1.Current.Name -eq $c2.Current.Name)"

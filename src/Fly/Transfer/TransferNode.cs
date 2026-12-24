@@ -306,7 +306,6 @@ internal sealed class TransferNode : IDisposable
         await lane.WaitAsync(ct);
         long total = batch.Offer.TotalBytes;
         var last = new TransferStatus(batch.Id, true, batch.Offer.Kind, batch.Title, 0, total, 0, 0);
-        string? error = null;
         try
         {
             for (int attempt = 0; ; attempt++)
@@ -318,15 +317,11 @@ internal sealed class TransferNode : IDisposable
                 catch (Exception) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
                 catch (Exception e) when (attempt < 4 && (e is TransferException { Retry: true } || IsConnectionError(e)))
                 { await Task.Delay(1000 << attempt, ct); }
-                catch (Exception e) when (IsConnectionError(e)) { throw new TransferException("The connection was lost. Send the same files again to resume."); }
+                catch (Exception e) when (IsConnectionError(e)) { throw new TransferException("The connection was lost."); }
         }
-        catch (OperationCanceledException) { error = "Cancelled"; throw; }
-        catch (Exception e) { error = e.Message; throw; }
         finally
         {
             lane.Release();
-            if (error != "Cancelled" || batch.Offer.Kind == BatchKind.Files)
-                _store.AddHistory(new HistoryEntry(DateTime.Now, true, Peer?.MachineName ?? "?", batch.Title, total, error, batch.Offer.Kind, batch.Paths.Take(100).ToList()));
             Finished?.Invoke(last);
         }
     }
@@ -463,12 +458,10 @@ internal sealed class TransferNode : IDisposable
             meter.Update(batch.Received, true);
             if (!clip || !cts.IsCancellationRequested)
                 Received?.Invoke(new ReceivedBatch(offer.Kind, title, paths, offer.TotalBytes, peer.Name));
-            _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.TotalBytes, null, offer.Kind, clip ? null : paths));
             await SendResult(new BatchResult(null, false));
         }
         catch (OperationCanceledException) when (userCancelled && last is not null)
         {
-            _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.TotalBytes, "Cancelled", offer.Kind));
             await SendResult(new BatchResult($"Cancelled on {Me.Name}.", false));
         }
         catch (Exception e) when (e is TransferException or UnauthorizedAccessException or IOException and not (ProtocolException or EndOfStreamException))
@@ -477,7 +470,6 @@ internal sealed class TransferNode : IDisposable
             if (e is not TransferException { Retry: true })
             {
                 ReceiveFailed?.Invoke(title, e.Message);
-                _store.AddHistory(new HistoryEntry(DateTime.Now, false, peer.Name, title, offer.Items?.Sum(i => i?.Size ?? 0) ?? 0, e.Message, offer.Kind));
             }
             var why = $"{Me.Name}: {e.Message}";
             if (started) await SendResult(new BatchResult(why, e is TransferException { Retry: true }));
