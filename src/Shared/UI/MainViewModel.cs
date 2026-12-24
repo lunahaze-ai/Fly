@@ -15,7 +15,7 @@ internal interface IHost
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
     void OpenReceiveFolder(); void PickReceiveFolder();
-    void ConfigChanged(); void Restart(); void UpdateNow();
+    void ConfigChanged(); void Restart(); void UpdateNow(); void ChangeGuard();
 }
 
 internal abstract class Observable : INotifyPropertyChanged
@@ -111,6 +111,7 @@ internal sealed class MainViewModel : Observable
         UseAddress = new Command(() => ByAddress = true);
         ShowNetwork = new Command(() => Network = true);
         UpdateNow = new Command(host.UpdateNow);
+        ChangeGuard = new Command(host.ChangeGuard);
         Hide = new Command(host.HideWindow);
         OpenSettings = new Command(() => Page = 1);
         Back = new Command(() => Page = 0);
@@ -141,6 +142,7 @@ internal sealed class MainViewModel : Observable
     public ICommand UseAddress { get; }
     public ICommand ShowNetwork { get; }
     public ICommand UpdateNow { get; }
+    public ICommand ChangeGuard { get; }
     public ICommand Hide { get; }
     public ICommand OpenSettings { get; }
     public ICommand Back { get; }
@@ -196,6 +198,10 @@ internal sealed class MainViewModel : Observable
     public string? Code { get => _code; private set => Set(ref _code, value, also: [nameof(CodeText), nameof(CodeSpoken), nameof(Dialog), nameof(Stays)]); }
     public string? CodeText => _code is null ? null : $"{_code[..3]} {_code[3..]}";
     public string CodeSpoken => _code is null ? "" : "Code " + string.Join(' ', _code.ToCharArray());
+    /// <summary>The question is about the other computer's lock screen, not about pairing.</summary>
+    public bool CodeForGuard { get; private set => Set(ref field, value, also: [nameof(CodeTitle), nameof(CodeYes)]); }
+    public string CodeTitle => CodeForGuard ? "Lock screen of" : "Pair with";
+    public string CodeYes => CodeForGuard ? "Yes, allow" : "Yes, pair";
     public string? CodePeer { get => _codePeer; private set => Set(ref _codePeer, value); }
 
     public void SetFound(IEnumerable<DiscoveredPeer> peers)
@@ -221,6 +227,7 @@ internal sealed class MainViewModel : Observable
         _pairing?.TrySetResult(false);
         var answer = _pairing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         CodePeer = p.PeerName;
+        CodeForGuard = p.Guard;
         Code = p.Code;
         var ui = SynchronizationContext.Current;
         p.Cancelled.Register(() => ui?.Post(_ => { if (_pairing == answer) AnswerCode(false); }, null));
@@ -248,6 +255,9 @@ internal sealed class MainViewModel : Observable
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
     public string? InputStatus { get; set => Set(ref field, value); }
+    /// <summary>About the lock screen and UAC prompts here. Null where that can't be set up.</summary>
+    public string? GuardText { get; set => Set(ref field, value); }
+    public string? GuardButton { get; set => Set(ref field, value); }
     public bool StartWithWindows { get => _config.StartWithWindows; set { _config.StartWithWindows = value; Save(); } }
     public bool ArrivalSound { get => _config.ArrivalSound; set { _config.ArrivalSound = value; Save(); } }
     public bool AutoUpdate { get => _config.AutoUpdate; set { _config.AutoUpdate = value; Save(); } }

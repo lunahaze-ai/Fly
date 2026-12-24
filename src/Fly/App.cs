@@ -13,11 +13,16 @@ internal sealed class App : ApplicationContext, IShell
     private readonly SynchronizationContext _ui;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
     public IInputSystem? Input { get; } = new WindowsInput();
+    /// <summary>Test copies leave the system alone, and an unpublished build can't be copied as one file.</summary>
+    public IGuard? Guard { get; }
     private MainWindow? _window; // made when first opened: WPF is not even loaded before that
 
     public App(string profile, bool background, Uri? testFeed = null)
     {
         SynchronizationContext.SetSynchronizationContext(_ui = new WindowsFormsSynchronizationContext());
+#pragma warning disable IL3000 // the empty path is the point: it means "single file"
+        if (profile == "default" && typeof(App).Assembly.Location.Length == 0) Guard = new GuardClient();
+#pragma warning restore IL3000
         _core = new AppCore(this, profile, new CredentialStore(profile), new ClipboardWatcher(), testFeed);
         _tray = new TrayIcon(() => { _core.Prepare(); Window().Toggle(); });
         _overlay = new OverlayWindow(_core.Config);
@@ -135,6 +140,7 @@ internal sealed class App : ApplicationContext, IShell
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSession;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
         _refresh.Dispose();
+        Guard?.Dispose();
         _core.Dispose();
         _window?.Exit();
         _overlay.Dispose();

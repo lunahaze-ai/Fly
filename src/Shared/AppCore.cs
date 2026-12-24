@@ -33,8 +33,22 @@ internal interface IShell
     /// <summary>How long ago the mouse or keyboard was used.</summary>
     TimeSpan Idle();
     void Quit();
+    /// <summary>The part of Fly for the lock screen and UAC prompts, or null where there is none.</summary>
+    IGuard? Guard => null;
     /// <summary>Null where Fly can't share the mouse and keyboard yet.</summary>
     IInputSystem? Input { get; }
+}
+
+/// <summary>Installs and watches the <see cref="Fly.Guard"/> of this computer.</summary>
+internal interface IGuard : IDisposable
+{
+    /// <summary>For the settings page: a line, and what the button does, if there is one.</summary>
+    (string Text, string? Button) State(PeerRecord peer);
+    /// <summary>What the user wants now. The guard hears of it soon.</summary>
+    void Tell(PeerRecord? peer, bool share);
+    bool NeedsPairing { get; }
+    /// <summary>Asks for administrator rights. An address: installs and pairs. Null: removes.</summary>
+    Task ChangeAsync(System.Net.IPEndPoint? address, Identity me, Guid peer);
 }
 
 /// <summary>Connects the engine, the clipboard and the panel. The same on every system. Everything here runs on the UI thread.</summary>
@@ -129,6 +143,10 @@ internal sealed class AppCore : IHost, IDisposable
         if (Model.Link != Link) Refresh(); // the other computer went out of reach
         _update?.Tick();
         Model.InputStatus = _input?.Status;
+        if (_shell.Guard is not { } guard) return;
+        guard.Tell(_node.Peer, Config.ShareInput);
+        if (_changingGuard) return;
+        (Model.GuardText, Model.GuardButton) = _node.Peer is { } p ? guard.State(p) : (null, null);
     }
 
     private void Post(Action a) => _shell.Post(() => { if (!_stop.IsCancellationRequested) a(); });
@@ -297,6 +315,22 @@ internal sealed class AppCore : IHost, IDisposable
 
     public void Restart() => StartAgain(true);
     public void UpdateNow() => _update?.Press();
+
+    private bool _changingGuard;
+    public async void ChangeGuard()
+    {
+        if (_changingGuard || _shell.Guard is not { } guard || _node.Peer is not { } peer) return;
+        _changingGuard = true;
+        (Model.GuardText, Model.GuardButton) = ("Waiting for you to allow it…", null);
+        try
+        {
+            var address = guard.NeedsPairing ? await Task.Run(_node.AnnounceGuardAsync) : null;
+            await guard.ChangeAsync(address, _node.Me, peer.DeviceId);
+        }
+        catch (Exception) when (_stop.IsCancellationRequested) { }
+        catch (Exception e) { _shell.Notify("The lock screen wasn't changed", e.Message, OpenPanel); }
+        finally { _changingGuard = false; }
+    }
 
     private void StartAgain(bool open)
     {

@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 
 namespace Fly;
 
-internal enum Msg : byte { Confirm = 1, PairAccept, Ping, Pong, Offer, OfferReply, FileStart, Data, FileEnd, BatchEnd, Result, ClipClear, Content, Input, InputRefused, InputBack }
+internal enum Msg : byte { Confirm = 1, PairAccept, Ping, Pong, Offer, OfferReply, FileStart, Data, FileEnd, BatchEnd, Result, ClipClear, Content, Input, InputRefused, InputBack, GuardSetup }
 
 /// <summary>
 /// Encrypted frames over TCP: [uint32 length][AES-256-GCM ciphertext][16-byte tag].

@@ -47,13 +47,17 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 2. In Settings on both computers, turn on **Share mouse and keyboard** and choose where the other computer is. If it is on the right for one, choose left on the other.
 3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace on either keyboard brings it back.
 
-The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when either computer is locked, goes to sleep or shows a UAC prompt. Settings shows how long a round trip takes.
+The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Settings shows how long a round trip takes.
 
 **Linux:** With Wayland, which Ubuntu uses, your desktop asks for permission. It needs GNOME 45 (Ubuntu 24.04) or Plasma 6.1. There are two questions: turn on the switch in each and choose **Share**. GNOME remembers the first answer; it asks the second one again each time Fly starts. While sharing is on, GNOME shows an orange symbol in the top bar; click it to stop. With X11 there are no questions.
 
 Under Wayland, Ctrl+Alt+Backspace works only on the keyboard whose mouse is in use, not on the Linux computer that is being controlled. There, use the orange symbol.
 
-**Windows:** Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator. While such a window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
+**Windows lock screen, UAC prompts and administrator windows:** Windows keeps normal programs away from these. To control them on a Windows computer, open Settings there and choose **Set up** next to **Lock screen and UAC prompts**. Windows asks for permission, then both computers show a code to compare. This also works on the sign-in screen after a restart. It can't send Ctrl+Alt+Del.
+
+This installs a small service, a copy of Fly in `C:\Program Files\Fly`. The service has a key of its own that only Windows and administrators can read, and accepts input only from the paired computer. Other programs on your computer can't use it to confirm a UAC prompt. But whoever controls the paired computer can, so set it up only if you trust that computer as much as this one. Updates of Fly don't change the service; Settings says when it needs one. **Remove** takes everything away again.
+
+Without it, the mouse goes back when the controlled computer is locked or shows a UAC prompt. While an administrator window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
 
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 

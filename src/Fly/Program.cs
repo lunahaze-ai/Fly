@@ -15,6 +15,13 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Contains("--check")) return 0; // an update asks its new file whether it can start
+        switch (args.FirstOrDefault()) // see Guard
+        {
+            case "--guard-setup": ApplicationConfiguration.Initialize(); return GuardSetup.Install(args[1..]);
+            case "--guard-remove": ApplicationConfiguration.Initialize(); return GuardSetup.Remove();
+            case "--guard-service": return GuardService.Run();
+            case "--guard-helper": return args.Length == 2 ? GuardHelper.Run(args[1]) : 2;
+        }
         var profile = "default";
         int i = Array.IndexOf(args, "--profile");
         if (i >= 0)

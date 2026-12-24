@@ -18,7 +18,14 @@ internal sealed unsafe class WindowsInput : IInputSystem
     private SynchronizationContext? _hooks; // posts to the hook thread
     private Thread? _thread;
 
-    public WindowsInput() => Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnScreens;
+    private readonly Action? _attach;
+
+    /// <param name="attach">Runs first on the hook thread, to move it to another desktop.</param>
+    public WindowsInput(Action? attach = null)
+    {
+        _attach = attach;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnScreens;
+    }
     private void OnScreens(object? s, EventArgs e) { _screens = null; _source?.Return(); }
 
     public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom))]);
@@ -41,7 +48,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
             if (_thread is not null) return;
             using var ready = new ManualResetEventSlim();
             _thread = new Thread(() => Hook(ready)) { IsBackground = true, Name = "Input", Priority = ThreadPriority.Highest };
-            _thread.SetApartmentState(ApartmentState.STA);
+            _thread.SetApartmentState(_attach is null ? ApartmentState.STA : ApartmentState.MTA); // STA makes a window, which ties the thread to its desktop
             _thread.Start();
             ready.Wait(5000);
         }
@@ -54,6 +61,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
 
     private void Hook(ManualResetEventSlim ready)
     {
+        _attach?.Invoke();
         SynchronizationContext.SetSynchronizationContext(_hooks = new WindowsFormsSynchronizationContext());
         (_onMouse, _onKey) = (OnMouse, OnKey);
         SetHooks();

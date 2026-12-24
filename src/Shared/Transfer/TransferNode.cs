@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Fly;
 
-internal sealed record PairingPrompt(string PeerName, string Code, CancellationToken Cancelled);
+internal sealed record PairingPrompt(string PeerName, string Code, CancellationToken Cancelled, bool Guard = false);
 internal sealed record ReceivedBatch(BatchKind Kind, string Title, List<string> Paths, long Bytes, string Peer);
 
 /// <summary>
@@ -102,7 +102,7 @@ internal sealed class TransferNode : IDisposable
 
     // ---- connections ----
 
-    private static void Tune(Socket s)
+    internal static void Tune(Socket s)
     {
         s.NoDelay = true;
         s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
@@ -192,6 +192,32 @@ internal sealed class TransferNode : IDisposable
                 finally { Interlocked.Exchange(ref _pairing, 0); }
                 return;
             }
+            if (o.Mode == Handshake.ModeGuardPair)
+            {
+                if (Peer?.DeviceId != o.Peer.DeviceId || Environment.TickCount64 > Interlocked.Exchange(ref _guardUntil, 0) || Interlocked.CompareExchange(ref _pairing, 1, 0) != 0)
+                { await Handshake.RefuseAsync(s, true, t.Token); return; }
+                try
+                {
+                    using var p = await Handshake.AcceptPairAsync(s, o, Me, t.Token);
+                    Release();
+                    close.Dispose();
+                    if (ConfirmPairing is not null && await Handshake.AgreeAsync(p, c => ConfirmPairing(c with { Guard = true }), _stop.Token) && Peer?.DeviceId == p.Peer.DeviceId)
+                        _keys.Save(Guard.KeyId(p.Peer.DeviceId), p.PairKey);
+                }
+                finally { Interlocked.Exchange(ref _pairing, 0); }
+                return;
+            }
+            if (o.Mode == Handshake.ModeGuard)
+            {
+                if (Peer?.DeviceId != o.Peer.DeviceId || _keys.Load(Guard.KeyId(o.Peer.DeviceId)) is not { } guardKey)
+                { await Handshake.RefuseAsync(s, false, t.Token); return; }
+                using var g = await Handshake.AcceptSessionAsync(s, o, Me, guardKey, t.Token);
+                Release();
+                await g.ExpectAsync(Msg.Input, t.Token);
+                close.Dispose();
+                if (AcceptGuard is { } accept) await accept(g);
+                return;
+            }
             if (o.Mode != Handshake.ModeSession || Peer?.DeviceId != o.Peer.DeviceId || _keys.Load(o.Peer.DeviceId) is not { } key)
             { await Handshake.RefuseAsync(s, false, t.Token); return; }
             using var ch = await Handshake.AcceptSessionAsync(s, o, Me, key, t.Token);
@@ -209,6 +235,10 @@ internal sealed class TransferNode : IDisposable
                     break;
                 case Msg.Content:
                     await ReceiveContentAsync(ch, JsonSerializer.Deserialize(payload.Span, WireJson.Default.ContentHead) ?? throw new ProtocolException("Bad clipboard content."));
+                    break;
+                case Msg.GuardSetup: // its pairing may ask here now; nobody else on the network can make the question pop up
+                    Interlocked.Exchange(ref _guardUntil, Environment.TickCount64 + 120_000);
+                    await ch.SendAsync(Msg.Pong, default, t.Token);
                     break;
                 case Msg.Input: await ServeInputAsync(ch, o.Peer.DeviceId); break;
                 case Msg.Offer:
@@ -244,21 +274,10 @@ internal sealed class TransferNode : IDisposable
 
     private async Task<bool> CompletePairingAsync(Handshake.Pairing p, IPAddress address, CancellationToken ct)
     {
-        if (ConfirmPairing is null) return false;
-        using var t = Timeout(TimeSpan.FromMinutes(2), ct);
-        var remote = p.Channel.ExpectAsync(Msg.PairAccept, t.Token);
-        _ = remote.ContinueWith(_ => { try { t.Cancel(); } catch (ObjectDisposedException) { } }, TaskContinuationOptions.OnlyOnFaulted);
-        bool ok = false;
-        try
-        {
-            ok = await ConfirmPairing(new PairingPrompt(p.Peer.Name, p.Code, t.Token));
-            if (!ok) return false;
-            await p.Channel.SendAsync(Msg.PairAccept, default, t.Token);
-            await remote;
-        }
-        catch (Exception e) when (IsConnectionError(e) || e is CryptographicException) { return false; }
-        finally { if (!ok) t.Cancel(); }
+        if (ConfirmPairing is null || !await Handshake.AgreeAsync(p, ConfirmPairing, ct)) return false;
         if (Peer is { } old && old.DeviceId != p.Peer.DeviceId) _keys.Delete(old.DeviceId);
+        if (Peer is { } before) _keys.Delete(Guard.KeyId(before.DeviceId));
+        _keys.Delete(Guard.KeyId(p.Peer.DeviceId));
         _keys.Save(p.Peer.DeviceId, p.PairKey);
         Peer = new PeerRecord(p.Peer.DeviceId, p.Peer.Name, address.ToString(), p.Peer.Port, DateTime.UtcNow, DateTime.UtcNow);
         _lastSeen = DateTime.UtcNow;
@@ -271,6 +290,7 @@ internal sealed class TransferNode : IDisposable
     {
         if (Peer is not { } p) return;
         _keys.Delete(p.DeviceId);
+        _keys.Delete(Guard.KeyId(p.DeviceId));
         Peer = null;
         _store.SavePeer(null);
         PeerChanged?.Invoke();
@@ -361,36 +381,11 @@ internal sealed class TransferNode : IDisposable
         if (Allowed() is not { } target) { await ch.SendAsync(Msg.InputRefused, default, _stop.Token); return; }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         lock (_lock) { _inputSession?.Cancel(); _inputSession = cts; } // a reconnect replaces the old one
-        target.Release();
         using var close = ch.CloseOn(cts.Token);
-        var back = new byte[8];
         try
         {
             await ch.SendAsync(Msg.Pong, default, cts.Token);
-            while (true)
-            {
-                cts.CancelAfter(target.Active ? InputLink.Patience : TimeSpan.FromSeconds(15));
-                var (type, p) = await ch.ReceiveAsync(cts.Token);
-                if (target.TakeEnded() is { } ended) await Back(ended, -1); // locked, or stopped by someone here
-                if (type == Msg.Ping)
-                {
-                    if (Allowed() is null) return;
-                    await ch.SendAsync(Msg.Pong, p, cts.Token);
-                    continue;
-                }
-                if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
-                for (int i = 0; i < p.Length; i += InputEvent.Size)
-                {
-                    if (target.Play(InputEvent.Read(p.Span[i..])) is { } end) await Back(end.Visit, end.Along);
-                }
-            }
-
-            ValueTask Back(int visit, int along)
-            {
-                BinaryPrimitives.WriteInt32BigEndian(back, visit);
-                BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), along);
-                return ch.SendAsync(Msg.InputBack, back, cts.Token);
-            }
+            await InputServer.RunAsync(ch, Allowed, target, cts);
         }
         finally
         {
@@ -398,6 +393,18 @@ internal sealed class TransferNode : IDisposable
             lock (_lock) { latest = _inputSession == cts; if (latest) _inputSession = null; }
             if (latest) target.Release(); // whatever happened: no key stays down
         }
+    }
+
+    /// <summary>Uses a connection from the other computer's <see cref="Guard"/> until it ends.</summary>
+    public Func<SecureChannel, Task>? AcceptGuard { get; set; }
+    private long _guardUntil; // when the other computer's announcement of a guard runs out
+
+    /// <summary>Tells the other computer to expect the guard's pairing.</summary>
+    public async Task<IPEndPoint> AnnounceGuardAsync()
+    {
+        try { await NotifyAsync(Msg.GuardSetup); }
+        catch (EndOfStreamException) { throw new TransferException("The other computer needs this version of Fly"); }
+        return new(IPAddress.Parse(Peer!.LastIp), Peer.Port);
     }
 
     // ---- copied text, HTML and pictures ----

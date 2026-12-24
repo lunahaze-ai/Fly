@@ -30,7 +30,8 @@ public class WindowTests
         yield return ("5-busy", m);
         m = Model(); m.SetLink(Link.Offline, "LAPTOP-B"); m.Problem = "Files can't arrive because another program is using port 52526. Choose a different transfer port in Settings."; yield return ("6-offline", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.UpdateText = "0.4.0 installs when you're away"; m.UpdateButton = "Install now"; yield return ("8-settings", m);
-        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; yield return ("8-input", m);
+        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; yield return ("8-input", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.ShowCode(new("LAPTOP-B", "847291", default, true)); yield return ("9-guard", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.Network = true; m.TransferPort = "99"; m.ApplyPorts.Execute(null); yield return ("9-network", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskRemove.Execute(null); yield return ("9-unpair", m);
     }

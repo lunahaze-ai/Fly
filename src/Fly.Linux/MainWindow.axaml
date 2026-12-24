@@ -132,10 +132,10 @@
             <!-- One question at a time, in place of the page -->
             <StackPanel x:Name="DialogLayer" Margin="16" Focusable="True" IsVisible="{Binding Dialog}">
                 <StackPanel IsVisible="{Binding Code, Converter={StaticResource Show}}">
-                    <TextBlock Classes="strong"><Run Text="Pair with " /><Run Text="{Binding CodePeer, Mode=OneWay}" /></TextBlock>
+                    <TextBlock Classes="strong"><Run Text="{Binding CodeTitle, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding CodePeer, Mode=OneWay}" /></TextBlock>
                     <TextBlock Classes="caption" Text="Does the other screen show the same code?" Margin="0,2,0,0" />
                     <TextBlock Text="{Binding CodeText}" AutomationProperties.Name="{Binding CodeSpoken}" AutomationProperties.LiveSetting="Assertive" FontSize="28" FontWeight="SemiBold" TextAlignment="Center" Margin="0,14" />
-                    <UniformGrid Rows="1" ColumnSpacing="8"><Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Yes, pair" Command="{Binding CodesMatch}" /><Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="No" Command="{Binding CodesDiffer}" AutomationProperties.Name="No, the codes differ" /></UniformGrid>
+                    <UniformGrid Rows="1" ColumnSpacing="8"><Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="{Binding CodeYes}" Command="{Binding CodesMatch}" /><Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="No" Command="{Binding CodesDiffer}" AutomationProperties.Name="No, the codes differ" /></UniformGrid>
                 </StackPanel>
                 <StackPanel IsVisible="{Binding ConfirmRemove}">
                     <TextBlock Classes="strong"><Run Text="Unpair " /><Run Text="{Binding Peer, Mode=OneWay}" /><Run Text="?" /></TextBlock>

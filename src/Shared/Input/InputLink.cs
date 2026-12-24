@@ -28,6 +28,12 @@ internal sealed class InputLink : IDisposable
     private volatile bool _connected;
     private long _heard;
     private CancellationTokenSource? _session;
+    private readonly SemaphoreSlim _wake = new(0);
+    private Guarded? _guard;
+    private volatile bool _guarded;
+    private sealed record Guarded(SecureChannel Channel, TaskCompletionSource Done);
+    /// <summary>The other computer's lock screen and UAC prompts can be used too.</summary>
+    public bool UsesGuard => _guarded && _connected;
 
     public InputSource Source { get; }
     public InputTarget Target { get; }
@@ -47,6 +53,7 @@ internal sealed class InputLink : IDisposable
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
+        node.AcceptGuard = UseGuardAsync;
         Apply();
         _ = Task.Run(RunAsync);
     }
@@ -87,32 +94,58 @@ internal sealed class InputLink : IDisposable
         _some.Release();
     }
 
+    /// <summary>The other computer's guard connected. It is used in place of the normal connection until it ends.</summary>
+    private async Task UseGuardAsync(SecureChannel ch)
+    {
+        if (!_config.ShareInput || _system.Rival() is not null) { await ch.SendAsync(Msg.InputRefused, default, _stop.Token); return; }
+        await ch.SendAsync(Msg.Pong, default, _stop.Token);
+        var g = new Guarded(ch, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        Guarded? old;
+        lock (_lock)
+        {
+            (old, _guard) = (_guard, g);
+            if (_guarded || !Source.Away) _session?.Cancel(); // a visit through the normal connection isn't interrupted
+        }
+        old?.Done.TrySetResult();
+        _wake.Release();
+        await g.Done.Task.WaitAsync(_stop.Token);
+    }
+
     private async Task RunAsync()
     {
         while (!_stop.IsCancellationRequested)
         {
+            Guarded? guard;
+            lock (_lock) { guard = _guard; _guarded = guard is not null; }
             try
             {
                 if (!_config.ShareInput) Status = "";
                 else if (_system.Rival() is { } rival) Status = $"Quit {rival} first. Two programs can't share the mouse.";
+                else if (guard is not null) await SessionAsync(guard.Channel);
                 else if (!_node.Online) Status = "Waiting for the other computer";
                 else await SessionAsync();
             }
             catch (Exception) when (_stop.IsCancellationRequested) { return; }
+            catch (OperationCanceledException) when (_guard is { } next && next != guard) { } // the guard takes over
             catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException)
             { Status = e is TransferException ? e.Message : "The connection was lost. Trying again…"; }
-            finally { lock (_lock) { _connected = false; _queue.Clear(); } Source.Return(); }
-            try { await Task.Delay(1500, _stop.Token); } catch (OperationCanceledException) { }
+            finally
+            {
+                lock (_lock) { _connected = false; _queue.Clear(); if (_guard == guard) _guard = null; }
+                Source.Return();
+                guard?.Done.TrySetResult();
+            }
+            try { await _wake.WaitAsync(1500, _stop.Token); } catch (OperationCanceledException) { }
         }
     }
 
-    private async Task SessionAsync()
+    private async Task SessionAsync(SecureChannel? guard = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        lock (_lock) _session = cts;
+        lock (_lock) { if (_guard != null && guard is null) return; _session = cts; }
         try
         {
-            using var ch = await _node.OpenInputAsync(cts.Token);
+            using var ch = guard ?? await _node.OpenInputAsync(cts.Token);
             using var close = ch.CloseOn(cts.Token);
             Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp());
             lock (_lock) { _queue.Clear(); _connected = true; }
@@ -186,7 +219,7 @@ internal sealed class InputLink : IDisposable
         return t.Length == 0 ? default : (t[t.Length / 2], t[(int)(t.Length * 0.95)], t[^1], t.Length);
     }
 
-    private void ShowStatus() => Status = "Ready. Ctrl+Alt+Backspace brings the mouse back." +
+    private void ShowStatus() => Status = "Ready. Ctrl+Alt+Backspace brings the mouse back." + (_guarded ? " The other computer's lock screen works too." : "") +
         (Delay() is { Count: > 0 } d ? $"\nRound trip: {d.Typical:0.0} ms, 95% under {d.Slow:0.0} ms, worst {d.Worst:0} ms" : "");
 
     public void Dispose()

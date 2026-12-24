@@ -9,7 +9,7 @@ internal sealed record Identity(Guid DeviceId, string Name, int Port);
 /// <summary>Unencrypted opening messages: version check, then a paired session or a new pairing.</summary>
 internal static class Handshake
 {
-    public const byte Version = 1, ModeSession = 1, ModePair = 2;
+    public const byte Version = 1, ModeSession = 1, ModePair = 2, ModeGuard = 3, ModeGuardPair = 4;
     private const byte StatusOk = 0, StatusUnknownPeer = 1, StatusBusy = 2, StatusVersion = 3;
 
     public sealed record Pairing(SecureChannel Channel, Identity Peer, byte[] PairKey, string Code) : IDisposable
@@ -19,10 +19,10 @@ internal static class Handshake
 
     // ---- client ----
 
-    public static async Task<(SecureChannel, Identity)> ConnectSessionAsync(Socket s, Identity me, byte[] pairKey, CancellationToken ct)
+    public static async Task<(SecureChannel, Identity)> ConnectSessionAsync(Socket s, Identity me, byte[] pairKey, CancellationToken ct, byte mode = ModeSession)
     {
         using var eph = CryptoService.NewEphemeral();
-        var hello = Pack(w => { Header(w, ModeSession, me); w.Write(RandomNumberGenerator.GetBytes(32)); Blob(w, CryptoService.PublicKey(eph)); });
+        var hello = Pack(w => { Header(w, mode, me); w.Write(RandomNumberGenerator.GetBytes(32)); Blob(w, CryptoService.PublicKey(eph)); });
         await WriteAsync(s, hello, ct);
         var reply = await ReadAsync(s, ct);
         using var r = Reader(reply);
@@ -46,13 +46,13 @@ internal static class Handshake
         catch { ch.Dispose(); throw; }
     }
 
-    public static async Task<Pairing> ConnectPairAsync(Socket s, Identity me, CancellationToken ct)
+    public static async Task<Pairing> ConnectPairAsync(Socket s, Identity me, CancellationToken ct, byte mode = ModePair)
     {
         using var eph = CryptoService.NewEphemeral();
         var pub = CryptoService.PublicKey(eph);
         var nonce = RandomNumberGenerator.GetBytes(32);
         // The commitment fixes our key before we see theirs, so nobody in the middle can search for a matching code.
-        var m1 = Pack(w => { Header(w, ModePair, me); w.Write(CryptoService.Hash(nonce, pub)); });
+        var m1 = Pack(w => { Header(w, mode, me); w.Write(CryptoService.Hash(nonce, pub)); });
         await WriteAsync(s, m1, ct);
         var m2 = await ReadAsync(s, ct);
         using var r = Reader(m2);
@@ -123,6 +123,26 @@ internal static class Handshake
         var th = CryptoService.Hash(o.Raw, m2, m3);
         var (key, c2s, s2c) = CryptoService.PairingKeys(CryptoService.Agree(eph, theirPub), th);
         return new Pairing(new SecureChannel(s, s2c, c2s), o.Peer, key, CryptoService.PairingCode(th));
+    }
+
+    /// <summary>Asks the user on both sides whether the codes match. True only when both said yes.</summary>
+    public static async Task<bool> AgreeAsync(Pairing p, Func<PairingPrompt, Task<bool>> confirm, CancellationToken ct)
+    {
+        using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        t.CancelAfter(TimeSpan.FromMinutes(2));
+        var remote = p.Channel.ExpectAsync(Msg.PairAccept, t.Token);
+        _ = remote.ContinueWith(_ => { try { t.Cancel(); } catch (ObjectDisposedException) { } }, TaskContinuationOptions.OnlyOnFaulted);
+        bool ok = false;
+        try
+        {
+            ok = await confirm(new PairingPrompt(p.Peer.Name, p.Code, t.Token));
+            if (!ok) return false;
+            await p.Channel.SendAsync(Msg.PairAccept, default, t.Token);
+            await remote;
+            return true;
+        }
+        catch (Exception e) when (e is SocketException or ProtocolException or EndOfStreamException or OperationCanceledException or ObjectDisposedException or CryptographicException) { return false; }
+        finally { if (!ok) t.Cancel(); }
     }
 
     // ---- encoding ----
