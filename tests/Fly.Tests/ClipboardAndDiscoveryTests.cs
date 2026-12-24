@@ -160,7 +160,7 @@ public class DiscoveryTests
 
     [Fact] public async Task TwoServicesFindEachOther()
     {
-        int port = Random.Shared.Next(20000, 60000);
+        int port = Pair.FreePort();
         using var a = new DiscoveryService(new Identity(Guid.NewGuid(), "A", 1), port, () => null);
         using var b = new DiscoveryService(new Identity(Guid.NewGuid(), "B", 2), port, () => null);
         var found = new TaskCompletionSource<DiscoveredPeer>();

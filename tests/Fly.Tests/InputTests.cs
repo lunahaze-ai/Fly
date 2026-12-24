@@ -36,7 +36,7 @@ public class InputTests
         public void ShowArrival() => Interlocked.Increment(ref Rings);
         public RingSize Ring { get; set; }
         public void Park() => Hidden = true;
-        public void Unpark(int x, int y) { Hidden = false; Position = (x, y); }
+        public void Unpark(int x, int y) { Position = (x, y); Hidden = false; }
         public void Listen(InputSource? s) { }
         public string? Rival() => Other;
         public bool CanPlay { get; set; } = true;
@@ -249,7 +249,7 @@ public class InputTests
         t.La.Source.Key(Alt, false, 22);
         await t.Cross();
         t.La.Source.Key(Ctrl, true, 30); t.La.Source.Key(Alt, true, 31); t.La.Source.Key(Backspace, true, 32);
-        await Until(() => !t.A.Hidden, "back");
+        await Until(() => t.A.Rings == 2, "back");
         Assert.Equal(2, t.A.Adopted.Count);
     }
 
@@ -270,7 +270,7 @@ public class InputTests
         await Until(() => !t.Lb.Target.Active, "gone");
         t.B.Log.Clear(); t.B.Locks = null; // Wayland doesn't always tell
         t.La.Source.Key(Ctrl, true, 5); t.La.Source.Key(Alt, true, 6); t.La.Source.Key(Backspace, true, 7);
-        await Until(() => t.Lb.Target.Active, "over by the shortcut");
+        await Until(() => t.B.Rings == 2, "over by the shortcut");
         Assert.Empty(t.B.Log);
     }
 
@@ -292,18 +292,16 @@ public class InputTests
         s.Key(Ctrl, true, 0); s.Key(Alt, true, 1);
         Assert.True(s.Key(Backspace, true, 2));
         for (int i = 0; i < 20; i++) Assert.True(s.Key(Backspace, true, 500 + i * 33)); // held: goes over once
-        await Until(() => t.Lb.Target.Active, "pointer on B");
+        await Until(() => t.B.Rings == 1, "pointer on B");
         Assert.Equal((1000, 800), t.B.Position); // the middle, far from the edge that leads back
         Assert.True(s.Away && t.A.Hidden);
-        Assert.Equal(1, t.B.Rings);
         s.Key(Backspace, false, 1200); Assert.False(s.Key(Alt, false, 1201)); Assert.False(s.Key(Ctrl, false, 1202));
         s.Key(A, true, 1300); s.Key(A, false, 1301);
         await Until(() => t.B.Log.Count == 2, "typing on B");
         Assert.Equal(["key 41 True", "key 41 False"], t.B.Log); // and nothing of the shortcut
         s.Key(Ctrl, true, 2000); s.Key(Alt, true, 2001); s.Key(Backspace, true, 2002);
-        await Until(() => !t.Lb.Target.Active && !t.A.Hidden, "back on A");
+        await Until(() => !t.Lb.Target.Active && t.A.Rings == 1, "back on A");
         Assert.Equal((123, 45), t.A.Position);
-        Assert.Equal(1, t.A.Rings);
         for (int i = 0; i < 20; i++) Assert.True(s.Key(Backspace, true, 2500 + i * 33));
         Assert.False(s.Away);
         // Not while something is dragged.
@@ -388,7 +386,8 @@ public class InputTests
             if (shared) await Until(() => La.Status.StartsWith("Ready") && Lb.Status.StartsWith("Ready"), "links ready");
             return this;
         }
-        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Lb.Target.Active, "pointer on B"); }
+        /// <summary>The ring comes last. Before it, the visit has begun but the pointer may not be there yet.</summary>
+        public async Task Cross() { int rings = B.Rings; A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Lb.Target.Active && B.Rings > rings, "pointer on B"); }
         public void Dispose() { La.Dispose(); Lb.Dispose(); P.Dispose(); }
     }
 
@@ -412,15 +411,15 @@ public class InputTests
         t.A.Push(t.La.Source, 10, 0);
         await Until(() => t.B.Position == (310, 200), "goes on from there");
         t.A.Push(t.La.Source, -400, 0);
-        await Until(() => !t.La.Source.Away, "back on A");
-        await Until(() => !t.A.Hidden, "pointer shown");
+        await Until(() => !t.La.Source.Away && !t.A.Hidden, "back on A");
         Assert.Equal(999 - 89, t.A.Position.X); // the 311th pixel arrives on A, and the movement goes on from there
         Assert.InRange(t.A.Position.Y, 99, 101); // the same height, as part of the screen
 
         // The other way round, with B's mouse. A can't take over while B's pointer is there.
         t.B.Position = (0, 800);
+        int rings = t.A.Rings;
         Assert.True(t.B.Push(t.Lb.Source, -5, 0));
-        await Until(() => t.La.Target.Active, "B's mouse on A");
+        await Until(() => t.La.Target.Active && t.A.Rings > rings, "B's mouse on A");
         t.A.Position = (999, 400);
         Assert.False(t.A.Push(t.La.Source, 5, 0));
     }
@@ -446,7 +445,7 @@ public class InputTests
         await Until(() => t.B.Down.Count == 1, "key down on B");
         t.Cb.ShareInput = false; t.Lb.Apply(); // turned off on B during a visit
         Assert.Empty(t.B.Down);
-        await Until(() => !t.La.Source.Away, "mouse back on A");
+        await Until(() => !t.La.Source.Away && !t.A.Hidden, "mouse back on A");
         t.A.Position = (999, 400);
         t.A.Push(t.La.Source, 5, 0);
         await Task.Delay(300);
@@ -506,8 +505,9 @@ public class InputTests
         // Pressed on B once more, it takes B's mouse to A. Not at once: A was only just given back.
         t.Lb.Source.Key(Ctrl, true, 100); t.Lb.Source.Key(Alt, true, 101);
         await Until(() => t.Lb.Source.CanLeave, "B may go");
+        int rings = t.A.Rings;
         Assert.True(t.Lb.Source.Key(Backspace, true, 102));
-        await Until(() => t.La.Target.Active, "B's mouse on A");
+        await Until(() => t.La.Target.Active && t.A.Rings > rings, "B's mouse on A");
         Assert.Equal((500, 400), t.A.Position); // in the middle of the screen
         Assert.True(t.Lb.Source.Away);
         t.Lb.Dispose();

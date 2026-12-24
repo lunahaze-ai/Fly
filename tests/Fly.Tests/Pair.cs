@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 
 namespace Fly.Tests;
 
@@ -23,9 +24,26 @@ internal sealed class Pair : IDisposable
         B = Make("B", StoreB, new MemoryKeyStore(), "inbox-b", "clip-b");
     }
 
+    /// <summary>For TCP and UDP. Below the ports that systems hand out by themselves, and tried first: Windows also reserves whole ranges.</summary>
+    public static int FreePort()
+    {
+        while (true)
+        {
+            int port = Random.Shared.Next(20000, 32000);
+            try
+            {
+                using Socket t = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true }, u = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ExclusiveAddressUse = true };
+                t.Bind(new IPEndPoint(IPAddress.Any, port));
+                u.Bind(new IPEndPoint(IPAddress.Any, port));
+                return port;
+            }
+            catch (SocketException) { }
+        }
+    }
+
     private TransferNode Make(string name, Store store, IKeyStore keys, string inbox, string clip)
     {
-        var c = new AppConfig { TransferPort = 0, DiscoveryPort = Random.Shared.Next(20000, 60000), ReceiveFolder = Path.Combine(Dir, inbox) };
+        var c = new AppConfig { TransferPort = 0, DiscoveryPort = FreePort(), ReceiveFolder = Path.Combine(Dir, inbox) };
         var n = new TransferNode(c, store, keys, name, Path.Combine(Dir, clip)) { ConfirmPairing = _ => Task.FromResult(true) };
         n.Start();
         return n;

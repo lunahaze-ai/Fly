@@ -258,12 +258,13 @@ public class RealClipboardTests
         if (Directory.Exists(cfg)) Directory.Delete(cfg, true);
         using var p = new Pair();
         var inbox = Path.Combine(p.Dir, "app-inbox");
-        int port = Random.Shared.Next(20000, 60000);
+        int port = Pair.FreePort();
         File.WriteAllText(Path.Combine(Directory.CreateDirectory(cfg).FullName, "history.json"), "[]");
         new Store(cfg).SaveConfig(new AppConfig { ReceiveFolder = inbox, TransferPort = port, DiscoveryPort = port, ShowOverlay = false });
         var app = new App(Profile, true);
         try
         {
+            Assert.Null(app.Model.Problem);
             // While the panel is closed, a request is refused and shows nothing.
             var refused = await Assert.ThrowsAsync<TransferException>(() => Task.Run(() => p.A.PairAsync(new(System.Net.IPAddress.Loopback, port), default)));
             Assert.StartsWith("Open Fly on the other computer", refused.Message);

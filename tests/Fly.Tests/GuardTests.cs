@@ -54,7 +54,7 @@ public class GuardTests
             return l;
         }
 
-        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Target.Active, "pointer on B"); }
+        public async Task Cross() { int rings = B.Rings; A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Target.Active && B.Rings > rings, "pointer on B"); }
         public void Dispose() { _stop.Cancel(); La?.Dispose(); P.Dispose(); }
     }
 
@@ -75,7 +75,7 @@ public class GuardTests
         await Task.Delay(1050); // the rest after an interrupted visit
         await w.Cross();
         w.A.Push(w.La.Source, -1, 0);
-        await Until(() => !w.La.Source.Away, "back over the edge");
+        await Until(() => !w.La.Source.Away && !w.A.Hidden, "back over the edge");
         Assert.Equal(999, w.A.Position.X);
         await w.Cross();
         w.Target.End(); // the shortcut on B
@@ -104,7 +104,7 @@ public class GuardTests
         await Task.Delay(1000);
         Assert.True(w.La.Source.Away); // not interrupted
         w.A.Push(w.La.Source, -5, 0);
-        await Until(() => !w.La.Source.Away, "back");
+        await Until(() => !w.La.Source.Away && !w.A.Hidden, "back");
         for (int i = 0; i < 3 && !w.La.UsesGuard; i++) { w.Guarded(key!); await Task.Delay(1500); } // it tries again by itself, but later
         Assert.True(w.La.UsesGuard);
         await w.Cross();

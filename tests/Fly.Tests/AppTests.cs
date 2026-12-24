@@ -28,11 +28,11 @@ public class AppTests
         public readonly InputTests.Computer Computer = new();
         public AppCore Core = null!;
         public MainViewModel Model => Core.Model;
-        public int Port { get; } = Random.Shared.Next(20000, 40000);
+        public int Port { get; } = Pair.FreePort();
 
         public FakeApp()
         {
-            new Store(AppCore.SettingsFolder(_profile)).SaveConfig(new() { ReceiveFolder = _dir, TransferPort = Port, DiscoveryPort = Random.Shared.Next(40000, 60000), AutoUpdate = false });
+            new Store(AppCore.SettingsFolder(_profile)).SaveConfig(new() { ReceiveFolder = _dir, TransferPort = Port, DiscoveryPort = Pair.FreePort(), AutoUpdate = false });
             new Thread(() => { SetSynchronizationContext(this); foreach (var a in _todo.GetConsumingEnumerable()) a(); }) { IsBackground = true }.Start();
             Do(() => { Core = new AppCore(this, _profile, new MemoryKeyStore(), new NoClipboard(), null); Core.Start(true); Core.PanelShown(true); });
         }
