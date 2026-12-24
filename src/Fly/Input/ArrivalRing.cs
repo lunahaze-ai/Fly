@@ -23,7 +23,10 @@ internal sealed unsafe class ArrivalRing : Form
         (FormBorderStyle, ShowInTaskbar, StartPosition, AutoScaleMode, Text) = (FormBorderStyle.None, false, FormStartPosition.Manual, AutoScaleMode.None, "Fly pointer ring");
         Bounds = new Rectangle(0, 0, 1, 1);
         _timer.Tick += (_, _) => Step();
-        _ = Handle; // now, because the first arrival shouldn't wait for it
+        // Now, because the first arrival, and with it the mouse, shouldn't wait for it.
+        _ = Handle;
+        GetCursorPos(out var at);
+        Draw(DpiAt(at));
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -35,11 +38,13 @@ internal sealed unsafe class ArrivalRing : Form
     {
         _since = Environment.TickCount64;
         GetCursorPos(out var at);
-        Draw(GetDpiForMonitor(MonitorFromPoint(at, 2), 0, out int dpi, out _) == 0 ? dpi : 96);
+        Draw(DpiAt(at));
         Step();
         ShowWindow(Handle, 8); // without making it active
         _timer.Start();
     }
+
+    private static int DpiAt(Point p) => GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out int dpi, out _) == 0 ? dpi : 96;
 
     private void Step()
     {

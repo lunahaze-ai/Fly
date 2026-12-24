@@ -40,7 +40,7 @@ internal readonly record struct InputEvent(InputKind Kind, int A = 0, int B = 0)
 }
 
 /// <summary>
-/// What the other computer has to know when the mouse arrives, packed into the number of the visit. Versions before 0.5.95
+/// What the other computer has to know when the mouse arrives, packed into the number of the visit. Versions before 0.6
 /// send only the count, so everything else is zero then, and they return the number as it is.
 /// </summary>
 /// <param name="Locks">Caps Lock and Num Lock, or null when the system doesn't tell.</param>

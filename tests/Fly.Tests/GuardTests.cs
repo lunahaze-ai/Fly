@@ -62,7 +62,7 @@ public class GuardTests
     {
         using var w = await new World().Start();
         await Until(() => w.La.UsesGuard && w.Link.Connected, "guard connected");
-        Assert.Contains("lock screen", w.La.Status);
+        await Until(() => w.La.Status.Contains("lock screen"), "says so");
         await w.Cross();
         for (int i = 0; i < 100; i++) w.A.Push(w.La.Source, 2, 1);
         w.La.Source.Key(0x1E, true, 0);
