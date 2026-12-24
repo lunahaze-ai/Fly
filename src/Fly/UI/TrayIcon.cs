@@ -6,8 +6,6 @@ using System.Windows.Forms;
 
 namespace Fly;
 
-internal enum TrayState { NoPeer, Connected, Busy }
-
 /// <summary>The tray icon, drawn in one colour like the Windows ones, its menu, and silent notifications.</summary>
 internal sealed class TrayIcon : IDisposable
 {

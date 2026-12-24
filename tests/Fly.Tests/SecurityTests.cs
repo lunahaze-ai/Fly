@@ -82,26 +82,35 @@ public class SecurityTests
     }
 
     [Theory]
-    [InlineData("../x")] [InlineData("a/../../x")] [InlineData("/x")] [InlineData("C:/x")] [InlineData("a\\b")] [InlineData("x:stream")]
-    [InlineData("NUL")] [InlineData("com1.txt")] [InlineData("x.")] [InlineData("x ")] [InlineData("")] [InlineData("a//b")] [InlineData("a\0b")]
-    public void UnsafeNamesAreRefused(string path) =>
-        Assert.Throws<TransferException>(() => SafePath.Validate(new Offer(BatchKind.Files, [new OfferItem(path, 1, 0, false)])));
+    [InlineData("../x")] [InlineData("a/../../x")] [InlineData("/x")] [InlineData("..")] [InlineData("a/.")] [InlineData("")] [InlineData("a//b")] [InlineData("a\0b")]
+    public void UnsafeNamesAreRefused(string path)
+    {
+        foreach (bool windows in new[] { true, false })
+            Assert.Throws<TransferException>(() => SafePath.Localize(new Offer(BatchKind.Files, [new OfferItem(path, 1, 0, false)]), windows));
+    }
+
+    [Theory]
+    [InlineData("C:/x", "C_/x")] [InlineData("..\\x", ".._x")] [InlineData("x:stream", "x_stream")] [InlineData("12:30?.txt", "12_30_.txt")]
+    [InlineData("NUL", "_NUL")] [InlineData("com1.txt", "_com1.txt")] [InlineData("a/x.", "a/x_")] [InlineData("x ", "x_")] [InlineData("...", ".._")] [InlineData("a\nb", "a_b")]
+    [InlineData("ünï 文件.txt", "ünï 文件.txt")]
+    public void NamesThatWindowsCantStoreAreChanged(string sent, string stored) =>
+        Assert.Equal([stored], SafePath.Localize(new Offer(BatchKind.Files, [new OfferItem(sent, 1, 0, false)]), true));
+
+    [Fact]
+    public void NamesThatDifferOnlyInCaseAreKeptApart()
+    {
+        var o = new Offer(BatchKind.Files, [new("A", 0, 0, true), new("a", 0, 0, true), new("A/x:y", 1, 0, false), new("A/x?y", 1, 0, false), new("a/x_y", 1, 0, false)]);
+        Assert.Equal(["A", "a (1)", "A/x_y", "A/x_y (1)", "a (1)/x_y"], SafePath.Localize(o, true));
+        Assert.Equal(o.Items.Select(i => i.Path), SafePath.Localize(o, false));
+        var name = new string('文', 200) + ".txt"; // 600 bytes
+        var cut = SafePath.Localize(new Offer(BatchKind.Files, [new(name, 1, 0, false)]), false)[0];
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(cut) <= 240 && cut.EndsWith("文.txt"));
+    }
 
     [Fact]
     public void DuplicateAndConflictingNamesAreRefused()
     {
-        Assert.Throws<TransferException>(() => SafePath.Validate(new Offer(BatchKind.Files, [new("a", 1, 0, false), new("A", 1, 0, false)])));
-        Assert.Throws<TransferException>(() => SafePath.Validate(new Offer(BatchKind.Files, [new("a", 1, 0, false), new("A/b", 1, 0, false)])));
-    }
-
-    [Fact]
-    public void CredentialManagerRoundTrip()
-    {
-        var s = new CredentialStore("unittest");
-        var id = Guid.NewGuid();
-        var key = RandomNumberGenerator.GetBytes(32);
-        try { s.Save(id, key); Assert.Equal(key, s.Load(id)); }
-        finally { s.Delete(id); }
-        Assert.Null(s.Load(id));
+        Assert.Throws<TransferException>(() => SafePath.Localize(new Offer(BatchKind.Files, [new("a", 1, 0, false), new("a", 1, 0, false)])));
+        Assert.Throws<TransferException>(() => SafePath.Localize(new Offer(BatchKind.Files, [new("a", 1, 0, false), new("a/b", 1, 0, false)])));
     }
 }

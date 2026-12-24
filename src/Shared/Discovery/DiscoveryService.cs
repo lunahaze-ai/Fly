@@ -12,6 +12,7 @@ internal sealed record DiscoveredPeer(Guid DeviceId, string Name, IPEndPoint End
 internal sealed class DiscoveryService(Identity me, int port, Func<IPAddress?> knownPeer) : IDisposable
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
+    internal static readonly TimeSpan Retry = TimeSpan.FromSeconds(3);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DiscoveredPeer> _peers = new();
     private readonly CancellationTokenSource _cts = new();
     private volatile IPAddress[]? _broadcasts;
@@ -24,22 +25,37 @@ internal sealed class DiscoveryService(Identity me, int port, Func<IPAddress?> k
 
     public void Start()
     {
+        if (!Open()) _ = Task.Run(KeepTrying);
+    }
+
+    private async Task KeepTrying()
+    {
+        try { do await Task.Delay(Retry, _cts.Token); while (!Open()); }
+        catch (OperationCanceledException) { }
+    }
+
+    private bool Open()
+    {
+        var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { EnableBroadcast = true };
         try
         {
-            var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { EnableBroadcast = true };
             s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            s.IOControl(unchecked((int)0x9800000C), [0], null); // SIO_UDP_CONNRESET off: ignore ICMP "port unreachable"
+            if (OperatingSystem.IsWindows()) s.IOControl(unchecked((int)0x9800000C), [0], null); // SIO_UDP_CONNRESET off: ignore ICMP "port unreachable"
             s.Bind(new IPEndPoint(IPAddress.Any, port));
             _socket = s;
+            Problem = null;
         }
         catch (SocketException e)
         {
             Problem = $"Fly can't look for computers because port {port} isn't available ({e.SocketErrorCode}). Connect by address, or choose a different discovery port in Settings.";
-            return;
+            s.Dispose();
+            return false;
         }
+        if (_cts.IsCancellationRequested) { s.Dispose(); return true; }
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         _ = Task.Run(SendLoop);
         _ = Task.Run(ReceiveLoop);
+        return true;
     }
 
     private void OnNetworkChanged(object? s, EventArgs e) => _broadcasts = null;

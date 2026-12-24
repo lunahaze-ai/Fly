@@ -1,0 +1,348 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
+namespace Fly;
+
+internal enum TrayState { NoPeer, Connected, Busy }
+
+/// <summary>What each system does its own way. Everything is called on the UI thread, except <see cref="Post"/> and <see cref="AllowFirewall"/>.</summary>
+internal interface IShell
+{
+    void Post(Action a);
+    bool PanelVisible { get; }
+    bool PanelActive { get; }
+    void OpenPanel(bool activate);
+    void HidePanel();
+    /// <summary>The state changed: update the tray icon, its menu and whatever else shows it.</summary>
+    void ShowState(TrayState state, TransferStatus? transfer, string text);
+    void ApplyLook();
+    /// <summary>A silent notification.</summary>
+    void Notify(string title, string text, Action? click = null);
+    void PlayArrival();
+    Task<string[]> AskFiles(string title);
+    Task<string?> AskFolder(string title, string? start = null);
+    void OpenFolder(string path);
+    void Reveal(string path);
+    string FirewallName { get; }
+    /// <summary>Whether a firewall may be in the way, so that asking the user makes sense.</summary>
+    bool FirewallMatters { get; }
+    bool AllowFirewall(AppConfig ports);
+    void SetAutoStart(bool on);
+    /// <summary>How long ago the mouse or keyboard was used.</summary>
+    TimeSpan Idle();
+    void Quit();
+}
+
+/// <summary>Connects the engine, the clipboard and the panel. The same on every system. Everything here runs on the UI thread.</summary>
+internal sealed class AppCore : IHost, IDisposable
+{
+    private readonly IShell _shell;
+    private readonly Store _store;
+    private readonly TransferNode _node;
+    private readonly ClipboardFileSync _clip;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly string _profile;
+    private readonly Uri? _testFeed;
+    private readonly Dictionary<Guid, CancellationTokenSource> _sends = [];
+    private readonly Dictionary<Guid, (TransferStatus Status, long Since)> _active = [];
+    private readonly AppUpdate? _update;
+    private volatile bool _panelOpen; // read by network threads
+    private int _copiesAtReceive;
+
+    public AppCore(IShell shell, string profile, IKeyStore keys, IFileClipboard clipboard, Uri? testFeed)
+    {
+        (_shell, _profile, _testFeed) = (shell, profile, testFeed);
+        var suffix = profile == "default" ? "" : "-" + profile;
+        _store = new Store(SettingsFolder(profile));
+        _store.ImportFrom(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlickFile" + suffix));
+        Config = _store.LoadConfig();
+        _store.DeleteHistory();
+        Directory.CreateDirectory(Config.ReceiveFolder);
+        var staging = new StagingManager(Path.Combine(Platform.CacheFolder, "Fly" + suffix, "clipboard"));
+        _node = new TransferNode(Config, _store, keys, Environment.MachineName + suffix, staging.Root);
+        Model = new MainViewModel(Config, this, _node.Me.Name);
+
+        _clip = new ClipboardFileSync(Config, _node, staging, clipboard, _store.TakeHeld());
+        _clip.Failed += m => _shell.Notify("Couldn't share the copied files", m, OpenPanel);
+        _clip.PendingChanged += () => Model.SetPending(_clip.Pending);
+        _clip.AskToSend += b => _shell.Notify($"Send {Format.Bytes(b.Offer.TotalBytes)} to {_node.Peer?.MachineName}?", $"You copied {b.Title}. Click to send it.", _clip.SendPending);
+        _clip.Arrived += OnClipboardArrived;
+
+        _node.AllowPairing = () => _node.Peer is null && _panelOpen; // nobody on the network can make the panel pop up
+        _node.ConfirmPairing = p => OnUi(() => { Prepare(); _shell.OpenPanel(false); return Model.ShowCode(p); }).Unwrap();
+        _node.PeerChanged += () => Post(Refresh);
+        _node.Progress += s => Post(() => OnProgress(s));
+        _node.Finished += s => Post(() => { _active.Remove(s.Id); Forget(s.Id); Refresh(); });
+        _node.Received += b => Post(() => OnReceived(b));
+        _node.ReceiveFailed += (t, m) => Post(() => _shell.Notify($"Couldn't receive {t}", m, OpenPanel));
+        _node.ClipboardCleared += () => Post(_clip.OnCleared);
+        if (AppUpdate.Create(profile, testFeed) is { } updater)
+            _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null,
+                () => _shell.PanelVisible, StartAgain, testFeed is not null, _shell.Idle);
+    }
+
+    public static string SettingsFolder(string profile) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), profile == "default" ? "Fly" : "Fly-" + profile);
+
+    public MainViewModel Model { get; }
+    public AppConfig Config { get; }
+    public Link Link => _node.Peer is null ? Link.Unpaired : _node.Online ? Link.Connected : Link.Offline;
+    public string PeerName => _node.Peer?.MachineName ?? "";
+    public string StatusText => Link switch
+    {
+        Link.Connected => $"Connected to {PeerName}",
+        Link.Offline => $"{PeerName} isn't in reach",
+        _ => "Not paired yet",
+    };
+
+    /// <summary>Call this once the shell can show things.</summary>
+    public void Start(bool background)
+    {
+        _node.Start();
+        ShowProblem();
+        if (_profile == "default") // test copies leave the system alone
+        {
+            Model.AskFirewall = _shell.FirewallMatters && !string.Equals(Config.FirewallAskedFor, Platform.Program, StringComparison.OrdinalIgnoreCase);
+            ApplyAutoStart();
+        }
+        _shell.ApplyLook();
+        Refresh();
+        _ = Task.Run(() => ReceiveBatch.CleanStale(Config.ReceiveFolder, TimeSpan.FromDays(7)));
+        if (!background) Post(OpenPanel);
+    }
+
+    private void ShowProblem() => Model.Problem = _node.ListenProblem ?? _node.Discovery.Problem;
+
+    /// <summary>Once a second.</summary>
+    public void Tick()
+    {
+        ShowProblem(); // it goes away once the port is free
+        if (_shell.PanelVisible && _node.Peer is null) FindPeers();
+        if (Model.Link != Link) Refresh(); // the other computer went out of reach
+        _update?.Tick();
+    }
+
+    private void Post(Action a) => _shell.Post(() => { if (!_stop.IsCancellationRequested) a(); });
+
+    private Task<T> OnUi<T>(Func<T> f)
+    {
+        var t = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _shell.Post(() => { try { t.SetResult(f()); } catch (Exception e) { t.SetException(e); } });
+        return t.Task;
+    }
+
+    // ---- panel ----
+
+    public void OpenPanel() { Prepare(); _shell.OpenPanel(true); }
+    /// <summary>For other threads: a second start of the program asks the first one to come forward.</summary>
+    public void PostOpen() => Post(OpenPanel);
+    public void HideWindow() => _shell.HidePanel();
+    /// <summary>The shell reports every change, because network threads can't ask a window.</summary>
+    public void PanelShown(bool visible) => _panelOpen = visible;
+
+    public void Prepare() { Model.MyAddress = LocalAddress(_node.Me.Port); FindPeers(); }
+    private void FindPeers() => Model.SetFound(_node.Discovery.Peers);
+
+    /// <summary>The address of the adapter with a gateway, since that is the one the other computer can most likely use.</summary>
+    private static string LocalAddress(int port)
+    {
+        var all = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)
+            .Select(n => n.GetIPProperties())
+            .SelectMany(p => p.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => (a.Address, Gateway: p.GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any)))))
+            .OrderByDescending(x => x.Gateway).ThenByDescending(x => x.Address.ToString().StartsWith("192.168.")).Select(x => x.Address.ToString()).ToList();
+        return all.Count == 0 ? "no network" : port == 52526 ? all[0] : $"{all[0]}:{port}";
+    }
+
+    private void Refresh()
+    {
+        Model.SetLink(Link, PeerName);
+        TransferStatus? s = _active.Count == 0 ? null : _active.Values.MaxBy(x => x.Status.Total).Status;
+        _shell.ShowState(s is not null ? TrayState.Busy : Link == Link.Connected ? TrayState.Connected : TrayState.NoPeer, s,
+            s is null ? StatusText : $"{(s.Sending ? "Sending" : "Receiving")} {s.Title}, {s.Percent}%");
+    }
+
+    // ---- transfers ----
+
+    private void OnProgress(TransferStatus s)
+    {
+        if (!_active.TryGetValue(s.Id, out var known))
+        {
+            known = (s, Environment.TickCount64);
+            if (s is { Sending: false, Kind: BatchKind.Clipboard }) _copiesAtReceive = _clip.LocalCopies;
+        }
+        _active[s.Id] = known = (s, known.Since);
+        var item = Model.Transfers.FirstOrDefault(t => t.Id == s.Id);
+        // Small copies are done before anyone could read a card, so they don't flash one.
+        if (item is null && (s.Kind == BatchKind.Files || Environment.TickCount64 - known.Since > 400))
+            Model.Transfers.Add(item = new TransferItem(s.Id, s.Sending, s.Title, PeerName, () => Cancel(s.Id)));
+        item?.Update(s);
+        Refresh();
+    }
+
+    private void Forget(Guid id)
+    {
+        if (Model.Transfers.FirstOrDefault(t => t.Id == id) is { } item) Model.Transfers.Remove(item);
+    }
+
+    public void Cancel(Guid id)
+    {
+        if (_sends.TryGetValue(id, out var cts)) cts.Cancel();
+        else if (_active.TryGetValue(id, out var a) && a.Status.Sending) _clip.CancelSending();
+        else _node.CancelReceive(id);
+    }
+
+    void IHost.Send(IReadOnlyList<string> paths) => Send([.. paths]);
+
+    public async void Send(string[] paths)
+    {
+        var id = Guid.NewGuid();
+        var cts = _sends[id] = new CancellationTokenSource();
+        var ct = cts.Token;
+        var title = paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} items";
+        Model.Transfers.Add(new TransferItem(id, true, title, PeerName, () => Cancel(id)));
+        try
+        {
+            var batch = await Task.Run(() => SendBatch.Create(BatchKind.Files, paths, ct, id), ct);
+            if (Model.Transfers.FirstOrDefault(t => t.Id == id) is { } item) item.Detail = "Waiting to start";
+            await Task.Run(() => _node.SendAsync(batch, ct), ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            // There is no list of past transfers, so this is the place to try again. It continues where it stopped.
+            _shell.Notify($"Couldn't send {title}", $"{e.Message} Click to try again.", () => Send(paths));
+        }
+        finally { _sends.Remove(id); Forget(id); }
+    }
+
+    private void OnReceived(ReceivedBatch b)
+    {
+        if (b.Kind == BatchKind.Clipboard) { _clip.OnReceived(b, _copiesAtReceive); return; }
+        if (Config.ArrivalSound) _shell.PlayArrival();
+        // While the user looks at the panel, a notification would only repeat it.
+        if (!(_shell.PanelVisible && _shell.PanelActive)) _shell.Notify($"Received from {b.Peer}", $"{b.Title}. Click to show it.", () => Reveal(b.Paths[0]));
+    }
+
+    private void OnClipboardArrived(ReceivedBatch b, bool onClipboard)
+    {
+        // Small copies arrive silently, like a normal Ctrl+C.
+        if (!onClipboard) _shell.Notify("Copied files arrived", $"You copied something else meanwhile. Click to show {b.Title}.", () => Reveal(b.Paths[0]));
+        else if (b.Bytes > Config.ClipboardAutoLimitMb * 1024L * 1024) _shell.Notify("Ready to paste", $"{b.Title} from {b.Peer}");
+    }
+
+    private void Reveal(string path)
+    {
+        if (Path.Exists(path)) _shell.Reveal(path);
+        else _shell.Notify("That file isn't there any more", "It was moved, renamed or deleted.");
+    }
+
+    // ---- what the panel asks for ----
+
+    public async void Pair(IPEndPoint address)
+    {
+        Model.PairError = null;
+        Model.Connecting = true;
+        try { await Task.Run(() => _node.PairAsync(address, _stop.Token)); Model.Page = 0; }
+        catch (Exception e) when (!_stop.IsCancellationRequested) { Model.PairError = e.Message; }
+        catch (Exception) { }
+        finally { Model.Connecting = false; }
+    }
+
+    public void RemovePeer() { _node.RemovePeer(); Refresh(); FindPeers(); }
+
+    public async void AllowFirewall()
+    {
+        bool ok = await Task.Run(() => _shell.AllowFirewall(Config));
+        if (ok) SkipFirewall();
+        else _shell.Notify($"{_shell.FirewallName} wasn't changed", "You can allow Fly later, under Network options in Settings.", OpenPanel);
+    }
+
+    public void SkipFirewall()
+    {
+        Config.FirewallAskedFor = Platform.Program;
+        _store.SaveConfig(Config);
+        Model.AskFirewall = false;
+    }
+
+    public void SendPending() => _clip.SendPending();
+    public void DismissPending() => _clip.DismissPending();
+
+    public void ConfigChanged()
+    {
+        _store.SaveConfig(Config);
+        if (_profile == "default") ApplyAutoStart();
+        _shell.ApplyLook();
+        Refresh();
+    }
+
+    private void ApplyAutoStart()
+    {
+        try { _shell.SetAutoStart(Config.StartWithWindows); }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        { _shell.Notify("Couldn't change whether Fly starts when you log in", e.Message); }
+    }
+
+    public void Restart() => StartAgain(true);
+    public void UpdateNow() => _update?.Press();
+
+    private void StartAgain(bool open)
+    {
+        if (_clip.Held is { } held) _store.SaveHeld(held);
+        Process.Start(new ProcessStartInfo(Platform.Program, $"--wait --profile {_profile}{(open ? "" : " --background")}{(_testFeed is null ? "" : $" --update-from {_testFeed}")}"))?.Dispose();
+        _shell.Quit();
+    }
+
+    public async void PickFiles()
+    {
+        if (await _shell.AskFiles($"Send to {PeerName}") is { Length: > 0 } files) Send(files);
+    }
+
+    public async void PickFolder()
+    {
+        if (await _shell.AskFolder($"Send a folder to {PeerName}") is { } folder) Send([folder]);
+    }
+
+    public async void PickReceiveFolder()
+    {
+        if (await _shell.AskFolder("Save received files to", Config.ReceiveFolder) is not { } folder) return;
+        Config.ReceiveFolder = folder;
+        _store.SaveConfig(Config);
+        Model.ReceiveFolderChanged();
+    }
+
+    public void OpenReceiveFolder()
+    {
+        Directory.CreateDirectory(Config.ReceiveFolder);
+        _shell.OpenFolder(Config.ReceiveFolder);
+    }
+
+    /// <summary>A short falling tone as a WAV file, made here so there is no sound file to ship.</summary>
+    public static byte[] ArrivalTone()
+    {
+        const int Rate = 22050, Count = Rate / 12;
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write("RIFF"u8); w.Write(36 + Count * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
+        w.Write(Rate); w.Write(Rate * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(Count * 2);
+        double phase = 0;
+        for (int i = 0; i < Count; i++)
+        {
+            double t = (double)i / Count;
+            phase += 2 * Math.PI * (700 - 350 * t) / Rate;
+            w.Write((short)(Math.Sin(phase) * Math.Exp(-5 * t) * 6000));
+        }
+        return ms.ToArray();
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _update?.Dispose();
+        foreach (var c in _sends.Values) c.Cancel();
+        _clip.Dispose();
+        _node.Dispose();
+    }
+}

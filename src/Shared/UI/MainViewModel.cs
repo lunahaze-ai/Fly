@@ -79,7 +79,7 @@ internal sealed class TransferItem(Guid id, bool sending, string title, string p
     };
 }
 
-/// <summary>Everything the window shows. It knows nothing about WPF, so the app can keep it current while the window is closed.</summary>
+/// <summary>Everything the window shows. It knows nothing about the UI toolkit, so the app can keep it current while the window is closed.</summary>
 internal sealed class MainViewModel : Observable
 {
     private readonly AppConfig _config;
@@ -106,7 +106,7 @@ internal sealed class MainViewModel : Observable
         SkipFirewall = new Command(host.SkipFirewall);
         SendPending = new Command(host.SendPending);
         DismissPending = new Command(host.DismissPending);
-        PickReceiveFolder = new Command(() => { host.PickReceiveFolder(); Raise(nameof(ReceiveFolder)); });
+        PickReceiveFolder = new Command(host.PickReceiveFolder);
         PairByAddress = new Command(ParseAddress);
         UseAddress = new Command(() => ByAddress = true);
         ShowNetwork = new Command(() => Network = true);
@@ -256,6 +256,7 @@ internal sealed class MainViewModel : Observable
     public int OverlayEdge { get => (int)_config.OverlayEdge; set { if (value >= 0) { _config.OverlayEdge = (Edge)value; Save(); } } }
     public int OverlayMonitor { get => Math.Min(_config.OverlayMonitor, Monitors.Count - 1); set { if (value >= 0) { _config.OverlayMonitor = value; Save(); } } }
     public string ReceiveFolder => _config.ReceiveFolder;
+    public void ReceiveFolderChanged() => Raise(nameof(ReceiveFolder));
     public IReadOnlyList<string> Monitors { get; set; } = ["1"];
     public bool ManyMonitors => Monitors.Count > 1;
     private int[] Limits { get; }

@@ -74,7 +74,7 @@ public class RealClipboardTests
         using var p = await new Pair().Connect();
         await Until(() => p.B.Online, "B online");
         using var reader = new ClipboardWatcher();
-        using var sync = new ClipboardFileSync(new AppConfig { ClipboardAutoLimitMb = 1 }, p.B, new StagingManager(p.ClipB));
+        using var sync = new ClipboardFileSync(new AppConfig { ClipboardAutoLimitMb = 1 }, p.B, new StagingManager(p.ClipB), new ClipboardWatcher());
         var ui = SynchronizationContext.Current!;
         var errors = new List<string>();
         sync.Failed += errors.Add;

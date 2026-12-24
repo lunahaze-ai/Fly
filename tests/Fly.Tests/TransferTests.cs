@@ -4,6 +4,36 @@ namespace Fly.Tests;
 
 public class TransferTests
 {
+    [Fact]
+    public async Task ListensOnceABusyPortIsFree()
+    {
+        using var p = new Pair();
+        using var tcp = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { ExclusiveAddressUse = true };
+        using var udp = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp) { ExclusiveAddressUse = true };
+        tcp.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.IPv6Any, 0));
+        tcp.Listen(1); // on Linux, a port is only taken once somebody listens
+        udp.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0));
+        int port = ((System.Net.IPEndPoint)tcp.LocalEndPoint!).Port;
+        var c = new AppConfig { TransferPort = port, DiscoveryPort = ((System.Net.IPEndPoint)udp.LocalEndPoint!).Port, ReceiveFolder = Path.Combine(p.Dir, "inbox-c") };
+        TransferNode Node() => new(c, new Store(Path.Combine(p.Dir, "cfg-c")), new MemoryKeyStore(), "C", Path.Combine(p.Dir, "clip-c")) { ConfirmPairing = _ => Task.FromResult(true) };
+        using (var n = Node())
+        {
+            n.Start();
+            Assert.NotNull(n.ListenProblem);
+            Assert.NotNull(n.Discovery.Problem);
+            tcp.Dispose(); udp.Dispose();
+            for (int i = 0; i < 200 && (n.ListenProblem ?? n.Discovery.Problem) is not null; i++) await Task.Delay(50);
+            Assert.Null(n.ListenProblem);
+            Assert.Null(n.Discovery.Problem);
+            await p.A.PairAsync(new(System.Net.IPAddress.Loopback, port), default);
+            await p.Send(p.File("a.bin", 1000));
+        }
+        // A restart right after a transfer, as after an update, gets the same port at once.
+        using var again = Node();
+        again.Start();
+        Assert.Null(again.ListenProblem);
+    }
+
     private static void Same(string a, string b) => Assert.Equal(File.ReadAllBytes(a), File.ReadAllBytes(b));
 
     [Fact]
@@ -34,7 +64,7 @@ public class TransferTests
     public async Task SendsFoldersWithEmptySubfolders()
     {
         using var p = await new Pair().Connect();
-        var f = p.File(@"proj\src\a.txt", 5000);
+        var f = p.File("proj/src/a.txt", 5000);
         Directory.CreateDirectory(Path.Combine(p.Source, "proj", "empty"));
         await p.Send(Path.Combine(p.Source, "proj"));
         await p.Send(Path.Combine(p.Source, "proj"));

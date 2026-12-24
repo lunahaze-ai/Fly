@@ -38,7 +38,7 @@ internal sealed class Updater(string exe, Version current, Uri feed, HttpMessage
         if (r.GetProperty("draft").GetBoolean() || !Version.TryParse(r.GetProperty("tag_name").GetString()?.TrimStart('v'), out var v) || v.Build < 0 || v.Revision >= 0) return null;
         foreach (var a in r.GetProperty("assets").EnumerateArray())
         {
-            if (a.GetProperty("name").GetString() != "Fly.exe") continue;
+            if (a.GetProperty("name").GetString() != Platform.Asset) continue;
             if (!a.TryGetProperty("digest", out var d) || d.GetString() is not { Length: 71 } digest || !digest.StartsWith("sha256:")) return null;
             if (!Uri.TryCreate(a.GetProperty("browser_download_url").GetString(), UriKind.Absolute, out var url)) return null;
             // The file has to come from the place that the list came from.
@@ -74,9 +74,9 @@ internal sealed class Updater(string exe, Version current, Uri feed, HttpMessage
             }
             if (!await MatchesAsync(r, ct)) { File.Delete(New); throw new InvalidDataException("The download doesn't match its checksum."); }
         }
-        var info = FileVersionInfo.GetVersionInfo(New);
+        Platform.MakeRunnable(New);
         // A wrong version would be downloaded again and again.
-        if (info.ProductName != "Fly" || new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart) != r.Version || !await StartsAsync(ct))
+        if (await Platform.VersionOf(New, ct) != r.Version || !await StartsAsync(ct))
         { File.Delete(New); throw new InvalidDataException("The new version doesn't work on this computer."); }
     }
 
@@ -96,7 +96,7 @@ internal sealed class Updater(string exe, Version current, Uri feed, HttpMessage
         catch (OperationCanceledException) { p.Kill(); await p.WaitForExitAsync(CancellationToken.None); ct.ThrowIfCancellationRequested(); return false; }
     }
 
-    /// <summary>Windows lets a running exe be renamed, but not replaced.</summary>
+    /// <summary>A running program can be renamed, but Windows doesn't let it be replaced.</summary>
     public void Swap()
     {
         File.Delete(Old);

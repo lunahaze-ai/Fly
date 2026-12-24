@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace Fly;
 
 /// <summary>When to look for updates and when to install them. Runs on the UI thread, once a second.</summary>
@@ -12,17 +10,19 @@ internal sealed class AppUpdate : IDisposable
     private readonly Action<bool> _restart;
     private readonly CancellationTokenSource _stop = new();
     private readonly TimeSpan _away;
+    private readonly Func<TimeSpan> _idle;
     private DateTime _next;
     private Release? _found;
     private bool _working, _ready, _now, _cleaned;
 
     /// <param name="busy">A transfer or a question is open: never restart then.</param>
     /// <param name="restart">Starts the new version and closes this one. True: the user asked for it.</param>
-    public AppUpdate(Updater updater, MainViewModel model, Func<bool> busy, Func<bool> visible, Action<bool> restart, bool test)
+    public AppUpdate(Updater updater, MainViewModel model, Func<bool> busy, Func<bool> visible, Action<bool> restart, bool test, Func<TimeSpan>? idle = null)
     {
         (_updater, _model, _busy, _visible, _restart) = (updater, model, busy, visible, restart);
-        _next = DateTime.UtcNow.AddSeconds(test ? 2 : 60); // not while Windows is still starting
+        _next = DateTime.UtcNow.AddSeconds(test ? 2 : 60); // not while the system is still starting
         _away = test ? TimeSpan.Zero : TimeSpan.FromMinutes(3);
+        _idle = idle ?? (() => TimeSpan.Zero);
         Show("", "Check now");
     }
 
@@ -30,10 +30,10 @@ internal sealed class AppUpdate : IDisposable
 
     public void Tick()
     {
-        if (!_cleaned && DateTime.UtcNow >= _next) { _cleaned = true; _updater.DeleteOld(); } // also when updates are off
+        if (!_cleaned && DateTime.UtcNow >= _next) { _cleaned = true; _updater.DeleteOld(); Platform.CleanUpAfterUpdate(); } // also when updates are off
         if (_ready)
         {
-            if (!_busy() && (_now || _model.AutoUpdate && !_visible() && Away() >= _away)) Install();
+            if (!_busy() && (_now || _model.AutoUpdate && !_visible() && _idle() >= _away)) Install();
         }
         else if (!_working && _model.AutoUpdate && DateTime.UtcNow >= _next) Work(false);
     }
@@ -98,16 +98,6 @@ internal sealed class AppUpdate : IDisposable
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct LastInput { public int Size; public uint Time; }
-    [DllImport("user32")] private static extern bool GetLastInputInfo(ref LastInput i);
-
-    /// <summary>How long ago the mouse or keyboard was used. Input that comes through Deskflow counts too.</summary>
-    private static TimeSpan Away()
-    {
-        var i = new LastInput { Size = 8 };
-        return GetLastInputInfo(ref i) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - i.Time)) : TimeSpan.Zero;
-    }
-
     /// <summary>
     /// Only the published single file can replace itself. A test profile may use a local list instead of GitHub.
     /// </summary>
@@ -116,9 +106,9 @@ internal sealed class AppUpdate : IDisposable
 #pragma warning disable IL3000 // the empty path is the point: it means "single file"
         bool published = typeof(AppUpdate).Assembly.Location.Length == 0;
 #pragma warning restore IL3000
-        if (!published || Environment.ProcessPath is not { } exe) return null;
+        if (!published || Environment.ProcessPath is null) return null;
         var feed = profile == "default" ? Updater.GitHub : testFeed is { IsLoopback: true } ? testFeed : null;
-        return feed is null ? null : new Updater(exe, typeof(AppUpdate).Assembly.GetName().Version!.ThreeParts(), feed);
+        return feed is null ? null : new Updater(Platform.Program, typeof(AppUpdate).Assembly.GetName().Version!.ThreeParts(), feed);
     }
 
     public void Dispose() { _stop.Cancel(); _updater.Dispose(); }

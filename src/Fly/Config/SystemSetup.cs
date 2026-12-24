@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace Fly;
@@ -34,5 +35,15 @@ internal static class SystemSetup
             return p.WaitForExit(30_000) && p.ExitCode == 0;
         }
         catch (Win32Exception) { return false; } // declined
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct LastInput { public int Size; public uint Time; }
+    [DllImport("user32")] private static extern bool GetLastInputInfo(ref LastInput i);
+
+    /// <summary>How long ago the mouse or keyboard was used. Input that comes through Deskflow counts too.</summary>
+    public static TimeSpan Idle()
+    {
+        var i = new LastInput { Size = 8 };
+        return GetLastInputInfo(ref i) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - i.Time)) : TimeSpan.Zero;
     }
 }

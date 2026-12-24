@@ -5,10 +5,10 @@ internal sealed class ClipboardFileSync : IDisposable
 {
     private readonly AppConfig _config;
     private readonly TransferNode _node;
-    private readonly ClipboardWatcher _watcher = new();
+    private readonly IFileClipboard _board;
     private readonly ClipboardPolicy _policy = new();
     private readonly StagingManager _staging;
-    private readonly System.Windows.Forms.Timer _cleaner = new() { Interval = 60_000 };
+    private readonly System.Threading.Timer _cleaner;
     private CancellationTokenSource? _sending;
     private bool _peerHolds; // the peer may still show files from a shared copy
     private int _localCopies;
@@ -21,14 +21,19 @@ internal sealed class ClipboardFileSync : IDisposable
     public event Action<ReceivedBatch, bool>? Arrived;
 
     /// <param name="held">The files that the program held before it restarted.</param>
-    public ClipboardFileSync(AppConfig config, TransferNode node, StagingManager staging, IReadOnlyList<string>? held = null)
+    public ClipboardFileSync(AppConfig config, TransferNode node, StagingManager staging, IFileClipboard board, IReadOnlyList<string>? held = null)
     {
-        (_config, _node, _staging) = (config, node, staging);
+        (_config, _node, _staging, _board) = (config, node, staging, board);
         // They still count unless something else was copied during the restart.
-        if (held is not null && ClipboardWatcher.State() is { } s && (s.Ours || s.Deskflow || s.Files)) { _policy.Hold(held); _peerHolds = true; }
-        _watcher.Changed += () => _ = GuardAsync(OnChangedAsync);
-        _cleaner.Tick += (_, _) => _ = GuardAsync(CleanAsync);
-        _cleaner.Start();
+        if (held is not null && _board.State is { } s && (s.Ours || s.Deskflow || s.Files))
+        {
+            _policy.Hold(held);
+            _peerHolds = true;
+            if (s is { Deskflow: true, Ours: false, Content: false }) _ = GuardAsync(() => _board.WriteFilesAsync(held)); // on Linux the clipboard is empty after a program closes
+        }
+        _board.Changed += () => _ = GuardAsync(OnChangedAsync);
+        var ui = SynchronizationContext.Current!;
+        _cleaner = new(_ => ui.Post(_ => _ = GuardAsync(CleanAsync), null), null, 60_000, 60_000);
         _ = GuardAsync(CleanAsync);
     }
 
@@ -42,9 +47,9 @@ internal sealed class ClipboardFileSync : IDisposable
     private async Task CleanAsync()
     {
         IEnumerable<string> used = _policy.Held ?? [];
-        if (ClipboardWatcher.State().Files)
+        if (_board.State.Files)
         {
-            if (await _watcher.ReadFilesAsync() is not { } now) return; // unknown: delete nothing
+            if (await _board.ReadFilesAsync() is not { } now) return; // unknown: delete nothing
             used = used.Concat(now);
         }
         var list = used.ToList();
@@ -55,13 +60,13 @@ internal sealed class ClipboardFileSync : IDisposable
     {
         if (!_config.ClipboardSync) return;
         // The formats are read without opening the clipboard: Deskflow gives up if it finds the clipboard open.
-        uint seq = ClipboardWatcher.Sequence;
-        switch (_policy.OnChange(ClipboardWatcher.State()))
+        uint seq = _board.Sequence;
+        switch (_policy.OnChange(_board.State))
         {
             case ClipboardAction.Restore:
                 var held = _policy.Held!;
                 await Task.Delay(30); // let Deskflow finish
-                if (ReferenceEquals(held, _policy.Held)) await _watcher.WriteFilesAsync(held, seq);
+                if (ReferenceEquals(held, _policy.Held)) await _board.WriteFilesAsync(held, seq);
                 break;
             case ClipboardAction.LocalOther:
                 StartLocalCopy();
@@ -71,10 +76,11 @@ internal sealed class ClipboardFileSync : IDisposable
                 int copy = StartLocalCopy();
                 await Task.Delay(50); // other clipboard tools read first
                 if (copy != _localCopies) return;
-                var files = await _watcher.ReadFilesAsync();
+                var files = await _board.ReadFilesAsync();
                 if (copy != _localCopies) return;
                 if (files is not { Count: > 0 }) { ClearPeer(); return; } // a cut stays local
                 _policy.Hold(files);
+                if (_board.TakesOverCopies && _node.Online) await _board.WriteFilesAsync(files, seq);
                 await OfferAsync(files, copy);
                 break;
         }
@@ -139,7 +145,7 @@ internal sealed class ClipboardFileSync : IDisposable
                 _policy.Hold(b.Paths);
                 _peerHolds = true;
                 Pending = null;
-                newer = !await _watcher.WriteFilesAsync(b.Paths);
+                newer = !await _board.WriteFilesAsync(b.Paths);
             }
             Arrived?.Invoke(b, !newer);
         }
@@ -155,6 +161,6 @@ internal sealed class ClipboardFileSync : IDisposable
     {
         _sending?.Cancel();
         _cleaner.Dispose();
-        _watcher.Dispose();
+        _board.Dispose();
     }
 }

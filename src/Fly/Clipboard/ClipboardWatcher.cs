@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Fly;
 
 /// <summary>Hidden window that hears clipboard changes, and raw access to file lists. UI thread only.</summary>
-internal sealed class ClipboardWatcher : NativeWindow, IDisposable
+internal sealed class ClipboardWatcher : NativeWindow, IFileClipboard
 {
     private static readonly uint Origin = NativeMethods.RegisterClipboardFormat("Fly.Origin");
     private static readonly uint Deskflow = NativeMethods.RegisterClipboardFormat("Deskflow Ownership");
@@ -31,6 +31,9 @@ internal sealed class ClipboardWatcher : NativeWindow, IDisposable
         base.WndProc(ref m);
     }
 
+    uint IFileClipboard.Sequence => Sequence;
+    ClipboardState IFileClipboard.State => State();
+    public bool TakesOverCopies => false;
     public static uint Sequence => NativeMethods.GetClipboardSequenceNumber();
 
     public static ClipboardState State() => new(

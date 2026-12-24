@@ -9,7 +9,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Fly</RootNamespace>
-    <Version>0.3.1</Version>
     <Product>Fly</Product>
     <AssemblyTitle>Fly</AssemblyTitle>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -37,5 +36,6 @@
     <Resource Include="Assets\Fly.ico" />
     <EmbeddedResource Include="Assets\Fly.ico" LogicalName="Fly.ico" />
   </ItemGroup>
+  <ItemGroup><Compile Include="..\Shared\**\*.cs" LinkBase="Shared" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="Fly.Tests" /></ItemGroup>
 </Project>

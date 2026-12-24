@@ -1,6 +1,6 @@
 namespace Fly;
 
-/// <summary>Received clipboard files live in %TEMP%\Fly\...\{batch}\ until something else replaces them.</summary>
+/// <summary>Received clipboard files live in a cache folder, one folder per batch, until something else replaces them.</summary>
 internal sealed class StagingManager(string root)
 {
     private static readonly TimeSpan Grace = TimeSpan.FromMinutes(10);
@@ -16,7 +16,7 @@ internal sealed class StagingManager(string root)
         foreach (var dir in Directory.EnumerateDirectories(Root))
         {
             if (Path.GetFileName(dir) == ReceiveBatch.WorkName) continue;
-            if (used.Any(f => f.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase))) { _unusedSince.Remove(dir); continue; }
+            if (used.Any(f => f.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) { _unusedSince.Remove(dir); continue; }
             if (!_unusedSince.TryGetValue(dir, out var since)) { _unusedSince[dir] = DateTime.UtcNow; continue; }
             if (DateTime.UtcNow - since < Grace) continue;
             try { Directory.Delete(dir, true); _unusedSince.Remove(dir); }

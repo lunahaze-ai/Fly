@@ -20,7 +20,7 @@ internal sealed class AppConfig
     public bool ClipboardSync { get; set; } = true;
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
-    /// <summary>The exe path that the firewall question was already asked for.</summary>
+    /// <summary>The program path that the firewall question was already asked for.</summary>
     public string FirewallAskedFor { get; set; } = "";
 }
 
@@ -33,7 +33,7 @@ internal sealed record HeldFiles(DateTime Time, List<string> Paths);
 [JsonSerializable(typeof(AppConfig)), JsonSerializable(typeof(PeerFile)), JsonSerializable(typeof(HeldFiles))]
 internal sealed partial class ConfigJson : JsonSerializerContext;
 
-/// <summary>The JSON files under %APPDATA%\Fly (or Fly-{profile}).</summary>
+/// <summary>The JSON files under %APPDATA%\Fly or ~/.config/Fly (test profiles: Fly-{profile}).</summary>
 internal sealed class Store(string folder)
 {
     private readonly Lock _lock = new();

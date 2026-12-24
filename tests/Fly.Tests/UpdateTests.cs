@@ -20,7 +20,7 @@ public sealed class UpdateTests : IDisposable
     private string Exe => Path.Combine(_dir, "Fly.exe");
     public void Dispose() => Directory.Delete(_dir, true);
 
-    private static string Entry(string tag, byte[]? file = null, bool draft = false, string name = "Fly.exe", string url = "https://github.com/x/Fly.exe", string? digest = null) =>
+    private static string Entry(string tag, byte[]? file = null, bool draft = false, string name = Platform.Asset, string url = "https://github.com/x/Fly.exe", string? digest = null) =>
         $$"""{"tag_name":"{{tag}}","draft":{{(draft ? "true" : "false")}},"prerelease":true,"assets":[{"name":"{{name}}","size":{{(file ?? [1]).Length}},"digest":{{digest ?? $"\"sha256:{Convert.ToHexStringLower(SHA256.HashData(file ?? [1]))}\""}},"browser_download_url":"{{url}}"}]}""";
 
     private Updater Make(string[] entries, out Web web, byte[]? file = null)

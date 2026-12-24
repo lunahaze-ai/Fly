@@ -15,6 +15,7 @@ internal sealed class ReceiveBatch : IDisposable
     private readonly Offer _offer;
     private readonly string _work, _done;
     private readonly bool[] _complete;
+    private readonly string[] _names; // as they are stored here
     private FileStream? _file;
     private IncrementalHash? _hash;
     private int _index = -1;
@@ -22,7 +23,7 @@ internal sealed class ReceiveBatch : IDisposable
 
     public ReceiveBatch(string root, Guid sender, Offer offer)
     {
-        SafePath.Validate(offer);
+        _names = SafePath.Localize(offer);
         _offer = offer;
         Key = MakeKey(sender, offer);
         var parent = Path.Combine(root, WorkName);
@@ -52,7 +53,7 @@ internal sealed class ReceiveBatch : IDisposable
         for (int n = 0; n < offsets.Length; n++)
         {
             var item = _offer.Items[n];
-            var final = DonePath(item);
+            var final = DonePath(n);
             if (item.Dir) { Directory.CreateDirectory(final); offsets[n] = -1; }
             else if (new FileInfo(final) is { Exists: true } f && f.Length == item.Size) offsets[n] = -1;
             else if (new FileInfo(PartPath(n)) is { Exists: true } p)
@@ -105,11 +106,13 @@ internal sealed class ReceiveBatch : IDisposable
             File.Delete(PartPath(_index));
             throw new TransferException($"{item.Path} didn't match its checksum. The bad copy was deleted.", retry: true);
         }
-        var final = DonePath(item);
+        var final = DonePath(_index);
         Directory.CreateDirectory(Path.GetDirectoryName(final)!);
         MoveWithRetry(() => File.Move(PartPath(_index), final, true));
         try { File.SetLastWriteTimeUtc(final, new DateTime(item.MTime, DateTimeKind.Utc)); }
         catch (Exception e) when (e is ArgumentException or IOException) { } // a date this drive can't store is not worth failing for
+        if (item.Exec && !OperatingSystem.IsWindows())
+            File.SetUnixFileMode(final, File.GetUnixFileMode(final) | UnixFileMode.UserExecute);
         _complete[_index] = true;
     }
 
@@ -119,7 +122,7 @@ internal sealed class ReceiveBatch : IDisposable
         if (_file is not null || _complete.Contains(false)) throw new ProtocolException("The batch is incomplete.");
         Directory.CreateDirectory(destination);
         var result = new List<string>();
-        foreach (var entry in new DirectoryInfo(_done).GetFileSystemInfos())
+        foreach (var entry in new DirectoryInfo(_done).GetFileSystemInfos().OrderBy(f => f.Name, StringComparer.Ordinal))
         {
             bool dir = entry is DirectoryInfo;
             MoveWithRetry(() =>
@@ -141,12 +144,13 @@ internal sealed class ReceiveBatch : IDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 8) { Thread.Sleep(50 << Math.Min(attempt, 4)); }
     }
 
-    private string DonePath(OfferItem i) => Path.Combine(_done, i.Path.Replace('/', '\\'));
+    private string DonePath(int n) => Path.Combine(_done, _names[n].Replace('/', Path.DirectorySeparatorChar));
     private string PartPath(int n) => Path.Combine(_work, $"{n}.partial");
 
     private static long FreeSpace(string path)
     {
-        try { return new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace; }
+        // On Linux any folder can be its own drive, and DriveInfo accepts a folder.
+        try { return new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(path)! : path).AvailableFreeSpace; }
         catch (ArgumentException) { return long.MaxValue; } // network share: the write itself will fail if it is full
     }
 

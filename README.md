@@ -1,11 +1,13 @@
 # Fly
 
-Copy files on one Windows computer (Ctrl+C), paste them on the other (Ctrl+V), over the local network. Made to run next to Deskflow.
+Copy files on one computer (Ctrl+C), paste them on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. Made to run next to Deskflow.
 
 ## Set up
 
-1. Put `Fly.exe` on both computers, in a folder where it can stay, and start it on both. A small panel opens above the taskbar.
-2. Choose **Allow** and approve the Windows prompt.
+1. Put Fly on both computers, in a folder where it can stay, and start it on both. A small panel opens near the tray.
+   - **Windows:** `Fly.exe`
+   - **Linux:** `Fly-linux-x64`. Make it runnable once: `chmod +x Fly-linux-x64 && ./Fly-linux-x64`. After that, Fly is in the app menu.
+2. If Fly asks about the firewall, choose **Allow** and approve the prompt. (Ubuntu's firewall is off unless you turned it on, and then Fly doesn't ask.)
 3. Keep the panel open on both. When the other computer appears, choose **Pair** on one of them. If it doesn't, choose **Not listed? Use its address**.
 4. Check that both screens show the same code, then choose **Yes, pair** on both.
 
@@ -14,11 +16,10 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 ## Use
 
 - **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Cut (Ctrl+X) is never sent.
-- **Send:** drag files to the thin line at the screen edge or onto the panel, or choose them with **Send files**. Existing files are never overwritten.
+- **Send:** choose files with **Send files**. On Windows you can also drag them to the thin line at the screen edge or onto the panel. Existing files are never overwritten.
 - **After an interruption:** click the notification, or send the same files again. The transfer continues where it stopped.
-- **Tray icon:** a solid plane means connected, an outline means not connected, and a line below the plane shows a transfer. Click it to open the panel; click anywhere else to close it.
-
-- **Updates:** Fly looks for a new release on GitHub every six hours and downloads it in the background. It restarts with the new version when nothing is being sent and the computer hasn't been used for three minutes. Copied files can still be pasted afterwards. You can turn this off, or install at once, in Settings.
+- **Tray icon:** a solid plane means connected, an outline means not connected, and a line below the plane shows a transfer. Click it to open the panel; click anywhere else to close it. In GNOME, a click opens a menu with **Open Fly**.
+- **Updates:** Fly looks for a new release on GitHub every six hours and downloads it in the background. It restarts with the new version when nothing is being sent and the panel is closed; on Windows it also waits until the computer hasn't been used for three minutes. Copied files can still be pasted afterwards. You can turn this off, or install at once, in Settings.
 
 Fly keeps no list of what you sent or received.
 
@@ -27,20 +28,28 @@ Fly stays quiet: small copies arrive without any message, and notifications make
 | Key | Action |
 |---|---|
 | Ctrl+O / Ctrl+Shift+O | Choose files / a folder to send |
-| Ctrl+V | Send the copied files |
+| Ctrl+V | Send the copied files (Windows) |
 | Ctrl+, | Settings |
 | Esc | Go back or close the panel |
 
 ## How it works with Deskflow
 
-Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts the files back. See `src/Fly/Clipboard/ClipboardPolicy.cs`.
+Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts the files back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
+
+## Linux
+
+- Needs a 64-bit PC and a desktop with X11 or XWayland, such as Ubuntu (GNOME), KDE Plasma, Cinnamon or Xfce.
+- The tray icon needs a tray. Ubuntu has one; plain GNOME needs the "AppIndicator" extension. Without a tray, start Fly again to open its panel.
+- After you copy files, Fly offers them as files only. Pasting them into a text field no longer gives their paths. Otherwise Deskflow would carry the paths over in place of the files.
+- Names that Windows can't store are changed there: `12:30.txt` becomes `12_30.txt`. Links are sent as the files they point to; links to folders are left out.
+- With `firewalld`, open the ports yourself if the other computer can't connect: `sudo firewall-cmd --permanent --add-port=52526/tcp --add-port=52525/udp && sudo firewall-cmd --reload`.
 
 ## Security
 
 - An unpaired computer accepts pairing requests only while its panel is open, and a paired one accepts none.
 - Pairing uses an ECDH key exchange with a commitment; the six digits prove that nobody is in between.
 - Every connection gets fresh AES-256-GCM keys. File names are encrypted too, and each file is checked with SHA-256 before it appears.
-- Pairing keys are stored in Windows Credential Manager.
+- Pairing keys are stored in Windows Credential Manager. On Linux they are in `~/.config/Fly/keys`, readable only by you, like SSH keys.
 - Updates come only from this repository over HTTPS and must match the SHA-256 that GitHub lists. They are not signed separately, so whoever can publish releases here can update every copy of Fly.
 - The update check sends GitHub nothing but the Fly version. Nothing else leaves your network.
 - Computer names, IP addresses and the fact that Fly is running are visible on the local network.
@@ -51,12 +60,24 @@ Needs the .NET 10 SDK.
 
 ```powershell
 dotnet publish src\Fly -c Release -o publish
+dotnet publish src\Fly.Linux -c Release -o publish\linux
 dotnet test Fly.sln
 powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 powershell -ExecutionPolicy Bypass -File tests\ui-pairing.ps1
 powershell -ExecutionPolicy Bypass -File tests\update.ps1
 ```
 
-To release: raise `Version` in `src/Fly/Fly.csproj`, publish, and create a GitHub release with the tag `vX.Y.Z` and the file `Fly.exe`. Every copy with updates on installs it, pre-releases included; drafts are ignored.
+`src/Shared` is the same on both systems; `src/Fly` is the Windows app and `src/Fly.Linux` the Linux app, which uses [Avalonia](https://avaloniaui.net). Avalonia's build tools report anonymous statistics unless `AVALONIA_TELEMETRY_OPTOUT=1` is set; the app itself doesn't.
+
+On Linux (the tests run on virtual screens of their own; see each script for what it needs):
+
+```bash
+dotnet publish tests/Fly.Linux.Tests -c Debug --self-contained -o publish/linux-tests
+tests/linux.sh publish/linux-tests
+tests/linux-update.sh publish/linux/Fly NEWER_FLY
+tests/linux-peer.sh publish/linux/Fly    # Windows with Linux
+```
+
+To release: raise `Version` in `src/Directory.Build.props`, publish both, and create a GitHub release with the tag `vX.Y.Z` and the files `Fly.exe` and `Fly-linux-x64` (the published `Fly`, renamed). Every copy with updates on installs it, pre-releases included; drafts are ignored.
 
 `Fly.exe --profile NAME` runs a separate copy with its own settings, for testing on one computer.

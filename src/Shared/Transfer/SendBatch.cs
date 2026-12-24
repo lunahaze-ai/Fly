@@ -6,8 +6,6 @@ internal sealed class SendBatch
     private SendBatch(Guid id, Offer offer, List<string> sources, string title) => (Id, Offer, Sources, Title) = (id, offer, sources, title);
 
     public Guid Id { get; }
-    /// <summary>What the user picked, for "Send again".</summary>
-
     public Offer Offer { get; }
     /// <summary>Full source paths, in the same order as the offer's items.</summary>
     public List<string> Sources { get; }
@@ -18,7 +16,7 @@ internal sealed class SendBatch
         var picked = paths.ToList();
         var items = new List<OfferItem>();
         var sources = new List<string>();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var tops = new List<string>();
         foreach (var raw in picked)
         {
@@ -26,7 +24,7 @@ internal sealed class SendBatch
             bool dir = Directory.Exists(path);
             if (!dir && !File.Exists(path)) throw new TransferException($"Not found: {raw}");
             var name = Path.GetFileName(path);
-            if (name.Length == 0) name = $"Drive {path[0]}";
+            if (name.Length == 0) name = OperatingSystem.IsWindows() ? $"Drive {path[0]}" : "Computer";
             name = UniqueName(name, dir, n => !used.Add(n));
             tops.Add(name);
             if (dir) AddFolder(new DirectoryInfo(path), name);
@@ -38,7 +36,18 @@ internal sealed class SendBatch
 
         void AddFile(FileInfo f, string rel)
         {
-            items.Add(new OfferItem(rel, f.Length, f.LastWriteTimeUtc.Ticks, false));
+            bool exec = false;
+            if (!OperatingSystem.IsWindows())
+            {
+                if (f.LinkTarget is not null) // send what the link points to
+                {
+                    if (f.ResolveLinkTarget(true) is not FileInfo { Exists: true } target) return;
+                    f = target;
+                }
+                if (!Platform.IsPlainFile(f.FullName)) return; // reading a pipe or a device could wait forever
+                exec = (f.UnixFileMode & UnixFileMode.UserExecute) != 0;
+            }
+            items.Add(new OfferItem(rel, f.Length, f.LastWriteTimeUtc.Ticks, false, exec));
             sources.Add(f.FullName);
         }
 
@@ -47,7 +56,7 @@ internal sealed class SendBatch
             ct.ThrowIfCancellationRequested();
             items.Add(new OfferItem(rel, 0, 0, true));
             sources.Add(d.FullName);
-            foreach (var e in d.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+            foreach (var e in d.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }).OrderBy(e => e.Name, StringComparer.Ordinal)) // always the same order, so that a transfer can continue later
             {
                 if (e is DirectoryInfo sub)
                 {

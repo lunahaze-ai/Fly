@@ -60,22 +60,40 @@ internal sealed class TransferNode : IDisposable
 
     public void Start()
     {
+        if (!Listen()) _ = Task.Run(KeepTryingToListen);
+        Discovery.Start();
+        _ = Task.Run(PingLoop);
+    }
+
+    /// <summary>The system may have lent the port to some other program's outgoing connection. That ends sooner or later.</summary>
+    private async Task KeepTryingToListen()
+    {
+        try { do await Task.Delay(DiscoveryService.Retry, _stop.Token); while (!Listen()); }
+        catch (OperationCanceledException) { }
+    }
+
+    private bool Listen()
+    {
+        var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         try
         {
-            _listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
-            _listener.Bind(new IPEndPoint(IPAddress.Any, _config.TransferPort));
-            _listener.Listen(16);
-            Me = Me with { Port = ((IPEndPoint)_listener.LocalEndPoint!).Port };
-            _ = Task.Run(AcceptLoop);
+            s.Bind(new IPEndPoint(IPAddress.Any, _config.TransferPort));
+            s.Listen(16);
+            Me = Me with { Port = ((IPEndPoint)s.LocalEndPoint!).Port };
+            _listener = s;
+            if (_stop.IsCancellationRequested) s.Dispose();
+            else _ = Task.Run(AcceptLoop);
+            ListenProblem = null;
+            return true;
         }
         catch (SocketException e)
         {
             ListenProblem = e.SocketErrorCode == SocketError.AddressAlreadyInUse
                 ? $"Files can't arrive because another program is using port {_config.TransferPort}. Choose a different transfer port in Settings."
-                : $"Files can't arrive because Windows won't let Fly use port {_config.TransferPort} ({e.SocketErrorCode}). Choose a different transfer port in Settings.";
+                : $"Files can't arrive because the system won't let Fly use port {_config.TransferPort} ({e.SocketErrorCode}). Choose a different transfer port in Settings.";
+            s.Dispose();
+            return false;
         }
-        Discovery.Start();
-        _ = Task.Run(PingLoop);
     }
 
     // ---- connections ----
