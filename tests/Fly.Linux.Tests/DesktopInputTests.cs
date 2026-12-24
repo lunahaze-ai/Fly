@@ -126,6 +126,47 @@ public class DesktopInputTests
         X.XCloseDisplay(d);
     }
 
+    [Fact] public async Task X11FullScreenNeedsAPush()
+    {
+        var at = Environment.GetEnvironmentVariable("FLY_TEST_DISPLAYS")!.Split(' ')[0];
+        using var i = new X11Input(at, trustPrograms: true);
+        nint d = X.XOpenDisplay(at), root = X.XDefaultRootWindow(d);
+        nint w = X.XCreateSimpleWindow(d, root, 0, 0, 800, 600, 0, 0, 0);
+        X.XMapRaised(d, w);
+        unsafe void Put(nint on, string property, nint type, nint value) => XChangeProperty(d, on, X.XInternAtom(d, property, 0), type, 32, 0, &value, value == 0 ? 0 : 1);
+        void Full(bool yes) { Put(w, "_NET_WM_STATE", 4, yes ? X.XInternAtom(d, "_NET_WM_STATE_FULLSCREEN", 0) : 0); X.XFlush(d); } // as a window manager does it
+        Put(root, "_NET_ACTIVE_WINDOW", 33, w); Full(false);
+        await Task.Delay(100);
+        Assert.Equal(InFront.Windows, i.Front(400, 300));
+        Full(true); await Until(() => i.Front(400, 300) == InFront.FullScreen, "full screen");
+
+        var s = new InputSource(i, () => Edge.Right, () => true, _ => { }) { Rest = 0 };
+        i.Listen(s);
+        void Push(int dx, int dy = 0) { XTestFakeRelativeMotionEvent(d, dx, dy, 0); X.XFlush(d); }
+        i.MoveTo(790, 300); await Task.Delay(50);
+        for (int n = 0; n < 8; n++) { Push(5); await Task.Delay(8); }
+        Assert.False(s.Away); // overshot
+        await Task.Delay(300);
+        var clock = Stopwatch.StartNew();
+        while (!s.Away && clock.ElapsedMilliseconds < 2000) { Push(3); await Task.Delay(8); }
+        Assert.InRange(clock.ElapsedMilliseconds, 150, 600);
+        s.Return(); await Task.Delay(300);
+        Full(false); await Until(() => i.Front(400, 300) == InFront.Windows, "a window again");
+        i.MoveTo(799, 20); await Task.Delay(50);
+        Push(5); await Task.Delay(100); Assert.False(s.Away); // the corner
+        Push(0, 40); await Task.Delay(20); Push(5);
+        await Until(() => s.Away, "crossed at once");
+        s.Return(); await Task.Delay(100);
+        XDestroyWindow(d, w); X.XFlush(d); await Task.Delay(50); // the root still names it
+        Assert.Equal(InFront.Windows, i.Front(400, 300));
+        X.XDeleteProperty(d, root, X.XInternAtom(d, "_NET_ACTIVE_WINDOW", 0));
+        i.Listen(null);
+        X.XCloseDisplay(d);
+    }
+
+    [DllImport("libX11.so.6")] private static extern unsafe int XChangeProperty(nint d, nint w, nint property, nint type, int format, int mode, nint* data, int count);
+    [DllImport("libX11.so.6")] private static extern int XDestroyWindow(nint d, nint w);
+
     /// <summary>The plain ring, because there is nothing here that could show a see-through one.</summary>
     [Fact] public async Task X11RingSizes()
     {
@@ -207,8 +248,9 @@ public class DesktopInputTests
         var folder = Directory.CreateDirectory(Path.Combine(shots, "settings")).FullName;
         var sent = new System.Collections.Concurrent.ConcurrentQueue<InputEvent>();
         bool ready = false;
+        var how = Crossing.Edge;
         InputSource? source = null;
-        WaylandInput Open() { var i = new WaylandInput(folder); i.Listen(source = new InputSource(i, () => Edge.Right, () => ready, sent.Enqueue) { Rest = 300 }); return i; }
+        WaylandInput Open() { var i = new WaylandInput(folder); i.Listen(source = new InputSource(i, () => Edge.Right, () => ready, sent.Enqueue, how: () => how) { Rest = 300 }); return i; }
         async Task<bool> Asked(string title) => (await hand.Eval("global.get_window_actors().map(a=>a.meta_window.title)")).Contains(title);
         async Task Wait(Func<Task<bool>> f, string what, int ms = 6000)
         {
@@ -297,6 +339,23 @@ public class DesktopInputTests
         Assert.InRange(sent.Count(e => e is { A: 0x1F, B: 1 }), 6, 25); // held keys repeat
         source!.Return(16384); // back over the edge, further up
         await At(1279, 200, 0, "back here");
+        // Not in a corner, and with the other setting only after a push.
+        await hand.Push(-100, -190); await Task.Delay(700);
+        for (int i = 0; i < 40; i++) { await hand.Push(5, 0); await Task.Delay(8); }
+        await At(1279, 10, 0, "stays in the corner");
+        Assert.False(source.Away);
+        how = Crossing.Push;
+        await hand.Push(-20, 390); await Task.Delay(500);
+        for (int i = 0; i < 10; i++) { await hand.Push(5, 0); await Task.Delay(8); }
+        Assert.False(source.Away); // overshot
+        await Task.Delay(400);
+        var push = Stopwatch.StartNew();
+        while (!source.Away && push.ElapsedMilliseconds < 3000) { await hand.Push(3, 0); await Task.Delay(8); }
+        Assert.InRange(push.ElapsedMilliseconds, 150, 800);
+        how = Crossing.Edge;
+        await Task.Delay(100);
+        source.Return(16384);
+        await At(1279, 200, 0, "back after the push");
         await hand.Push(-300, 0);
         await At(979, 200, 0, "the mouse works here again");
         await Task.Delay(700);

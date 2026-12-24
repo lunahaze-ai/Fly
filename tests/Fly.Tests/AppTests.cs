@@ -102,6 +102,8 @@ public class AppTests
         Assert.Equal(((int)Edge.Bottom, (int)Edge.Top, nameof(MainViewModel.PeerSide)), (a.Model.PeerSide, b.Model.PeerSide, raised)); // and it doesn't echo
         Assert.Equal(Edge.Bottom, a.Saved.PeerSide);
         a.Do(() => a.Model.ArrivalRing = (int)RingSize.Off);
+        a.Do(() => a.Model.Crossing = (int)Crossing.Push);
+        Assert.Equal((Crossing.Push, Crossing.Edge), (a.Saved.Crossing, b.Saved.Crossing));
         Assert.Equal((RingSize.Off, RingSize.Medium), (a.Saved.ArrivalRing, b.Saved.ArrivalRing));
     }
 }

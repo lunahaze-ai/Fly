@@ -74,6 +74,29 @@ internal sealed unsafe class X11Input : LinuxInput
 
     public override (int X, int Y) Position { get { lock (_playing) return _closed ? default : Pointer(_play, _playRoot, out _); } }
 
+    public override InFront Front(int x, int y)
+    {
+        lock (_playing)
+        {
+            if (_closed || Longs(_playRoot, "_NET_ACTIVE_WINDOW") is not [var w, ..] || w == 0) return InFront.Windows;
+            if (!Longs(w, "_NET_WM_STATE").Contains(X.XInternAtom(_play, "_NET_WM_STATE_FULLSCREEN", 0))) return InFront.Windows;
+            if (XGetGeometry(_play, w, out _, out _, out _, out uint width, out uint height, out _, out _) == 0) return InFront.Windows;
+            XTranslateCoordinates(_play, w, _playRoot, (int)width / 2, (int)height / 2, out int cx, out int cy, out _);
+            return Screens.Screens.Any(s => s.Has(x, y) && s.Has(cx, cy)) ? InFront.FullScreen : InFront.Windows;
+        }
+    }
+
+    private nint[] Longs(nint w, string property)
+    {
+        if (X.XGetWindowProperty(_play, w, X.XInternAtom(_play, property, 0), 0, 64, 0, 0, out _, out int format, out nint count, out _, out nint p) != 0 || p == 0) return [];
+        var all = format == 32 ? new Span<nint>((void*)p, (int)count).ToArray() : [];
+        X.XFree(p);
+        return all;
+    }
+
+    [DllImport(Lib)] private static extern int XGetGeometry(IntPtr d, nint w, out nint root, out int x, out int y, out uint width, out uint height, out uint border, out uint depth);
+    [DllImport(Lib)] private static extern int XTranslateCoordinates(IntPtr d, nint from, nint to, int x, int y, out int toX, out int toY, out nint child);
+
     private static (int, int) Pointer(IntPtr d, nint root, out uint mask)
     {
         XQueryPointer(d, root, out _, out _, out int x, out int y, out _, out _, out mask);
@@ -235,7 +258,7 @@ internal sealed unsafe class X11Input : LinuxInput
         if (s.Away) { s.Move(0, 0, x, y); return; }
         if (!s.CanLeave) return;
         var (px, py) = Pointer(_x, _root, out _); // where this movement ended: at the edge if it went further
-        s.Move(px, py, px + Math.Sign(x), py + Math.Sign(y));
+        s.Move(px, py, px + Math.Sign(x), py + Math.Sign(y), s.Way is Edge.Left or Edge.Right ? Math.Abs(y) > Math.Abs(x) : Math.Abs(x) > Math.Abs(y));
     }
 
     /// <summary>Touch screens and pens report places instead of movements. They stay on this computer.</summary>

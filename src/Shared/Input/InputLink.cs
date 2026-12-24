@@ -50,8 +50,8 @@ internal sealed class InputLink : IDisposable
     public InputLink(TransferNode node, IInputSystem system, AppConfig config)
     {
         (_node, _system, _config) = (node, system, config);
-        Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere);
-        Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds);
+        Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere, How);
+        Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds, How);
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
@@ -60,6 +60,9 @@ internal sealed class InputLink : IDisposable
         Apply();
         _ = Task.Run(RunAsync);
     }
+
+    /// <summary>Where the shortcut can't take the mouse over, it can't be the only way.</summary>
+    private Crossing How() => _config.Crossing == Crossing.Shortcut && !_system.HearsShortcut ? Crossing.Push : _config.Crossing;
 
     private RingSize? _ring;
 
@@ -231,7 +234,7 @@ internal sealed class InputLink : IDisposable
         return t.Length == 0 ? default : (t[t.Length / 2], t[(int)(t.Length * 0.95)], t[^1], t.Length);
     }
 
-    private void ShowStatus() => Status = (_system.HearsShortcut ? "Ready. Ctrl+Alt+Backspace also switches." : "Ready. Ctrl+Alt+Backspace brings the mouse back.") + (_guarded ? " The other computer's lock screen works too." : "") +
+    private void ShowStatus() => Status = (How() == Crossing.Shortcut ? "Ready. Ctrl+Alt+Backspace switches." : _system.HearsShortcut ? "Ready. Ctrl+Alt+Backspace also switches." : "Ready. Ctrl+Alt+Backspace brings the mouse back.") + (_guarded ? " The other computer's lock screen works too." : "") +
         (Delay() is { Count: > 0 } d ? $"\nRound trip: {d.Typical:0.0} ms, 95% under {d.Slow:0.0} ms, worst {d.Worst:0} ms" : "");
 
     public void Dispose()

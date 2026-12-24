@@ -107,6 +107,37 @@ internal sealed class ScreenMap(IReadOnlyList<ScreenRect> screens)
         screens.Select(s => (X: Math.Clamp(x, s.Left, s.Right - 1), Y: Math.Clamp(y, s.Top, s.Bottom - 1)))
             .MinBy(p => Math.Pow(p.X - x, 2) + Math.Pow(p.Y - y, 2));
 
+    /// <summary>Close to the end of that edge, where nothing goes on.</summary>
+    public bool InCorner(int x, int y, Edge way)
+    {
+        foreach (var s in screens)
+        {
+            if (!s.Has(x, y)) continue;
+            int r = Corner * s.Scale / 100;
+            return way is Edge.Left or Edge.Right
+                ? y < s.Top + r && !Any(x, s.Top - 1) || y >= s.Bottom - r && !Any(x, s.Bottom)
+                : x < s.Left + r && !Any(s.Left - 1, y) || x >= s.Right - r && !Any(s.Right, y);
+        }
+        return false;
+    }
+
+    private const int Corner = 32; // as high as a close button
+    private bool Any(int x, int y) { foreach (var s in screens) if (s.Has(x, y)) return true; return false; }
+
+    /// <summary>The <see cref="Borders"/> without the corners.</summary>
+    public IEnumerable<(int X1, int Y1, int X2, int Y2)> Gates(Edge way)
+    {
+        var (ix, iy) = way switch { Edge.Right => (-1, 0), Edge.Bottom => (0, -1), _ => (0, 0) }; // from the line to the last pixel inside
+        var (sx, sy) = way is Edge.Left or Edge.Right ? (0, 1) : (1, 0);
+        foreach (var (x1, y1, x2, y2) in Borders(way))
+        {
+            int length = Math.Max(x2 - x1, y2 - y1), from = 0, to = length;
+            while (from <= to && InCorner(x1 + ix + sx * from, y1 + iy + sy * from, way)) from++;
+            while (to >= from && InCorner(x1 + ix + sx * to, y1 + iy + sy * to, way)) to--;
+            if (to >= from) yield return (x1 + sx * from, y1 + sy * from, x1 + sx * to, y1 + sy * to);
+        }
+    }
+
     /// <summary>The parts of an outer edge that lead nowhere else, as lines from (x1, y1) to (x2, y2). Right and bottom are the first pixels outside.</summary>
     public IEnumerable<(int X1, int Y1, int X2, int Y2)> Borders(Edge way)
     {

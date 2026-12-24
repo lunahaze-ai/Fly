@@ -23,6 +23,44 @@ public class WindowsInputTests
         Assert.NotNull(w.Screens.Bounds.ToString());
     }
 
+    /// <summary>With windows on a desktop that nobody sees.</summary>
+    [Fact] public void KnowsFullScreenWindows()
+    {
+        var d = CreateDesktop("FlyFront" + Guid.NewGuid().ToString("N")[..8], 0, 0, 0, 0x10000000, 0);
+        Exception? failed = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                Assert.True(SetThreadDesktop(d));
+                var all = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                InFront Look(System.Windows.Forms.FormBorderStyle style, System.Drawing.Rectangle at, bool zoomed = false)
+                {
+                    using var f = new System.Windows.Forms.Form { FormBorderStyle = style, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = false };
+                    if (zoomed) f.WindowState = System.Windows.Forms.FormWindowState.Maximized;
+                    f.Show();
+                    System.Windows.Forms.Application.DoEvents();
+                    return WindowsInput.Front(f.Handle, all.Left + 5, all.Top + 50);
+                }
+                Assert.NotEqual(InFront.Windows, Look(System.Windows.Forms.FormBorderStyle.None, all));
+                Assert.Equal(InFront.Windows, Look(System.Windows.Forms.FormBorderStyle.None, all with { Height = all.Height - 40 }));
+                Assert.Equal(InFront.Windows, Look(System.Windows.Forms.FormBorderStyle.Sizable, all, true)); // large, but an ordinary window
+                Assert.Equal(InFront.Windows, WindowsInput.Front(0, 0, 0));
+            }
+            catch (Exception e) { failed = e; }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start(); t.Join();
+        CloseDesktop(d);
+        Assert.Null(failed);
+        Assert.Equal(InFront.Windows, WindowsInput.Front(GetShellWindow(), 5, 50)); // the desktop itself
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32", EntryPoint = "CreateDesktopW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern bool SetThreadDesktop(IntPtr d);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern bool CloseDesktop(IntPtr d);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern IntPtr GetShellWindow();
+
     /// <summary>Asks Windows only.</summary>
     [Fact] public void KnowsWhatItCanSee()
     {

@@ -47,6 +47,12 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 2. In Settings on both computers, turn on **Share mouse and keyboard**. On one of them, choose where the other computer is; that one follows by itself.
 3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace takes it over without touching the edge, and on either keyboard brings it back.
 
+The pointer doesn't leave by accident:
+
+- It never crosses in a corner of the screen, where close buttons are.
+- While a program fills the screen, such as a video, keep pushing against the edge for a moment (a fifth of a second). A game that hides or confines the pointer keeps it on the computer you are using; the shortcut still works. On Linux this works with X11 only, and only the push: Wayland doesn't tell what is in front.
+- **Cross the edge** in Settings can ask for that push always, or leave crossing to the shortcut alone. It is about leaving the computer you set it on. Under Wayland the shortcut can't take the mouse over, so that choice is missing there. If a game scrolls at the edge of the screen, choose **Shortcut only**.
+
 It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can be held while crossing, Caps Lock and Num Lock are the same on both, the pointer keeps its speed on screens of different scale, and a fine ring of light opens for a moment where it arrived. It takes your accent colour, and only fades if you turned animations off. **Arrival ring** in Settings makes it smaller or larger, or turns it off, for the computer you set it on.
 
 The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Settings shows how long a round trip takes.

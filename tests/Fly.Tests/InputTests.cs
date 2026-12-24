@@ -35,6 +35,8 @@ public class InputTests
         public void KeepMenusShut() => Interlocked.Increment(ref Shut);
         public void ShowArrival() => Interlocked.Increment(ref Rings);
         public RingSize Ring { get; set; }
+        public InFront Shows;
+        public InFront Front(int x, int y) => Shows;
         public void Park() => Hidden = true;
         public void Unpark(int x, int y) { Position = (x, y); Hidden = false; }
         public void Listen(InputSource? s) { }
@@ -219,6 +221,91 @@ public class InputTests
         Assert.True(s.Away);
         s.Interrupt();
         Assert.False(s.Away || pc.Hidden);
+    }
+
+    // ---- not by accident ----
+
+    [Fact] public void CornersDontLeadAway()
+    {
+        var pc = new Computer();
+        var s = new InputSource(pc, () => Edge.Right, () => true, _ => { }) { Rest = 0 };
+        foreach (int y in new[] { 0, 31, 768, 799 }) { pc.Position = (999, y); Assert.False(pc.Push(s, 5, 0)); Assert.Equal((999, y), pc.Position); }
+        pc.Position = (700, 500);
+        Assert.False(pc.Push(s, 400, 390)); // a throw into the corner, although it would leave above it
+        foreach (int y in new[] { 32, 767 }) { pc.Position = (999, y); Assert.True(pc.Push(s, 5, 0)); s.Return(); }
+
+        // Two screens on top of each other have no corner between them. At 200 percent corners are twice as large.
+        var m = new ScreenMap([new(0, 0, 1000, 800), new(0, 800, 1000, 1600, 200)]);
+        Assert.False(m.InCorner(999, 799, Edge.Right) || m.InCorner(999, 800, Edge.Right));
+        Assert.True(m.InCorner(999, 1600 - 64, Edge.Right));
+        Assert.False(m.InCorner(999, 1600 - 65, Edge.Right));
+        Assert.True(m.InCorner(20, 0, Edge.Top));
+        // What Wayland watches is the same.
+        Assert.Equal([(1000, 32, 1000, 799), (1000, 800, 1000, 1535)], m.Gates(Edge.Right));
+        Assert.Equal([(0, 32, 0, 799), (0, 800, 0, 1535)], m.Gates(Edge.Left));
+        Assert.Equal([(64, 1600, 935, 1600)], m.Gates(Edge.Bottom));
+        foreach (var way in Enum.GetValues<Edge>())
+            foreach (var g in m.Gates(way))
+                Assert.False(m.InCorner(Math.Min(g.X1, 999), Math.Min(g.Y1, 1599), way) || m.InCorner(Math.Min(g.X2, 999), Math.Min(g.Y2, 1599), way));
+    }
+
+    [Fact] public void APushIsMeant()
+    {
+        var pc = new Computer();
+        long now = 1_000_000;
+        var how = Crossing.Push;
+        var s = new InputSource(pc, () => Edge.Right, () => true, _ => { }, how: () => how) { Rest = 0, Clock = () => now };
+        // Pushes with a movement every 10 ms, and says after how long the pointer left.
+        int? Push(int ms, int dx = 3, int dy = 0) { for (int t = 0; t <= ms; t += 10, now += 10) { if (pc.Push(s, dx, dy)) { s.Return(); return t; } } return null; }
+        void New() { now += 1000; pc.Position = (999, 400); }
+        New(); Assert.Null(Push(150)); // a quick movement that overshoots
+        now += 300; Assert.Null(Push(150)); // and again: not added up
+        New(); Assert.Equal(EdgeGate.Push, Push(1000));
+        New(); Assert.Null(Push(1000, 1, 2)); // along a scroll bar
+        New(); Push(150); pc.Push(s, -40, 0); now += 200; pc.Position = (999, 400); Assert.Null(Push(150));
+
+        // A program in full screen always asks for one. A game that keeps the pointer lets only the shortcut through.
+        how = Crossing.Edge;
+        New(); Assert.Equal(0, Push(100));
+        pc.Shows = InFront.FullScreen;
+        New(); Assert.Equal(EdgeGate.Push, Push(1000));
+        pc.Shows = InFront.Game;
+        New(); Assert.Null(Push(1000));
+        s.Key(Ctrl, true, 0); s.Key(Alt, true, 1); Assert.True(s.Key(Backspace, true, 2)); Assert.True(s.Away); s.Return();
+        s.Key(Backspace, false, 3); s.Key(Alt, false, 4); s.Key(Ctrl, false, 5);
+        pc.Shows = InFront.Windows; how = Crossing.Shortcut;
+        New(); Assert.Null(Push(1000));
+        s.Key(Ctrl, true, 2000); s.Key(Alt, true, 2001); Assert.True(s.Key(Backspace, true, 2002)); Assert.True(s.Away);
+    }
+
+    [Fact] public void TheWayBackKeepsToTheSameRules()
+    {
+        var pc = new Computer();
+        long now = 1_000_000;
+        var how = Crossing.Push;
+        var t = new InputTarget(pc, () => false, how: () => how) { Clock = () => now };
+        int visit = 0;
+        void Enter(int along = 32768) => Assert.Null(t.Play(new(InputKind.Enter, along, (int)Edge.Right + ++visit * 4)));
+        int? Push(int ms) { for (int i = 0; i <= ms; i += 10, now += 10) if (t.Play(new(InputKind.Move, -3, 0)) is { Along: >= 0 }) return i; return null; }
+        Enter(); Assert.Null(Push(150)); Assert.True(t.Active); Assert.Equal(0, pc.Position.X);
+        now += 300; Assert.Equal(EdgeGate.Push, Push(1000)); Assert.False(t.Active);
+        how = Crossing.Shortcut; Enter(); Assert.Null(Push(1000));
+        how = Crossing.Edge; Enter(); Assert.Equal(0, Push(100));
+        Enter(0); Assert.Null(Push(300)); // came in at a corner
+        t.Play(new(InputKind.Move, 0, 40)); Assert.Equal(0, Push(100));
+        foreach (var f in new[] { InFront.FullScreen, InFront.Game }) { pc.Shows = f; Enter(); Assert.Equal(EdgeGate.Push, Push(1000)); } // never locked in
+    }
+
+    [Fact] public async Task ShortcutOnlyLeavesTheEdgeAlone()
+    {
+        using var t = await new Two().Start();
+        t.Ca.Crossing = Crossing.Shortcut; t.La.Apply();
+        t.A.Position = (999, 400);
+        for (int i = 0; i < 30; i++) { Assert.False(t.A.Push(t.La.Source, 5, 0)); await Task.Delay(10); }
+        t.La.Source.Key(Ctrl, true, 0); t.La.Source.Key(Alt, true, 1); Assert.True(t.La.Source.Key(Backspace, true, 2));
+        await Until(() => t.B.Rings == 1, "over by the shortcut");
+        t.A.Push(t.La.Source, -5000, 0); // B has its own choice, which is right away
+        await Until(() => !t.La.Source.Away && !t.A.Hidden, "back over the edge");
     }
 
     // ---- like one computer ----

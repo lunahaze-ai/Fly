@@ -88,6 +88,8 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     public RingSize Ring { set => _inner.Ring = value; }
     public bool OnDesktop => Do(() => true);
     public bool SeesKeys => true;
+    /// <summary>The lock screen and UAC prompts fill the screen, too, but nothing there needs the pointer to stay.</summary>
+    public InFront Front(int x, int y) => Run(() => Attach() == "Default" ? _inner.Front(x, y) : InFront.Windows);
     public event Action? Interrupted { add { } remove { } } // a change of desktop is nothing special here
     public void Park() { }
     public void Unpark(int x, int y) { }

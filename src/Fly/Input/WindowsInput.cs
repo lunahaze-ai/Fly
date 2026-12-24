@@ -213,6 +213,35 @@ internal sealed unsafe class WindowsInput : IInputSystem
         }
     }
 
+    public InFront Front(int x, int y) => Front(GetForegroundWindow(), x, y);
+
+    internal static InFront Front(IntPtr w, int x, int y)
+    {
+        var m = new MonitorInfo { Size = sizeof(MonitorInfo) };
+        if (w == 0 || !GetMonitorInfo(MonitorFromPoint(new Point(x, y), 2), ref m) || !GetWindowRect(w, out var r)) return InFront.Windows;
+        if (r.Left > m.All.Left || r.Top > m.All.Top || r.Right < m.All.Right || r.Bottom < m.All.Bottom) return InFront.Windows;
+        const int Caption = 0xC00000;
+        if (IsZoomed(w) && (GetWindowLong(w, -16) & Caption) == Caption) return InFront.Windows; // only large, with the taskbar hidden
+        var name = stackalloc char[16];
+        if (new string(name, 0, GetClassName(w, name, 16)) is "Progman" or "WorkerW") return InFront.Windows; // the desktop itself
+        var c = new CursorInfo { Size = sizeof(CursorInfo) };
+        bool hidden = GetCursorInfo(ref c) && c.Flags == 0;
+        var all = SystemInformation.VirtualScreen;
+        bool held = GetClipCursor(out var clip) && (clip.Left > all.Left || clip.Top > all.Top || clip.Right < all.Right || clip.Bottom < all.Bottom);
+        return hidden || held ? InFront.Game : InFront.FullScreen;
+    }
+
+    private struct Area { public int Left, Top, Right, Bottom; }
+    private struct MonitorInfo { public int Size; public Area All, Work; public int Flags; }
+    private struct CursorInfo { public int Size, Flags; public IntPtr Cursor; public int X, Y; }
+    [DllImport("user32", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out Area r);
+    [DllImport("user32")] private static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32", EntryPoint = "GetClassNameW")] private static extern int GetClassName(IntPtr window, char* name, int size);
+    [DllImport("user32")] private static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32")] private static extern bool GetClipCursor(out Area r);
+
     internal static bool SeesKeysOf(int process)
     {
         var p = OpenProcess(0x1000, false, process);

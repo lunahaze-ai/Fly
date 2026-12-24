@@ -5,6 +5,8 @@ namespace Fly;
 
 internal enum Edge { Left, Right, Top, Bottom }
 internal enum RingSize { Off, Small, Medium, Large }
+/// <summary>What takes the pointer over the edge: touching it, pushing against it for a moment, or only the shortcut.</summary>
+internal enum Crossing { Edge, Push, Shortcut }
 
 internal sealed class AppConfig
 {
@@ -23,6 +25,8 @@ internal sealed class AppConfig
     public bool ShareInput { get; set; }
     /// <summary>On which side of this screen the other computer is.</summary>
     public Edge PeerSide { get; set; } = Edge.Right;
+    /// <summary>How the pointer leaves this computer's screen. See <see cref="EdgeGate"/>.</summary>
+    public Crossing Crossing { get; set; }
     /// <summary>The ring that shows where the pointer arrived on this computer.</summary>
     public RingSize ArrivalRing { get; set; } = RingSize.Medium;
     /// <summary>Copied files above this size are sent only after a click.</summary>

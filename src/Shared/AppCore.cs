@@ -45,7 +45,7 @@ internal interface IGuard : IDisposable
     /// <summary>For the settings page: a line, and what the button does. No text: nothing to show.</summary>
     (string? Text, string? Button) State(PeerRecord? peer, bool share);
     /// <summary>What the user wants now. The guard hears of it soon.</summary>
-    void Tell(PeerRecord? peer, bool share, RingSize ring);
+    void Tell(PeerRecord? peer, AppConfig wants);
     bool NeedsPairing { get; }
     /// <summary>Asks for administrator rights. An address: installs and pairs. Null: removes.</summary>
     Task ChangeAsync(System.Net.IPEndPoint? address, Identity me, Guid peer);
@@ -80,6 +80,7 @@ internal sealed class AppCore : IHost, IDisposable
         var staging = new StagingManager(Path.Combine(Platform.CacheFolder, "Fly" + suffix, "clipboard"));
         _node = new TransferNode(Config, _store, keys, Environment.MachineName + suffix, staging.Root);
         Model = new MainViewModel(Config, this, _node.Me.Name);
+        if (_shell.Input is { HearsShortcut: false }) Model.Crossings = [.. Model.Crossings.Take(2)];
 
         _clip = new ClipboardSync(Config, _node, staging, clipboard, _store.TakeHeld());
         _clip.Failed += m => _shell.Notify("Couldn't share what you copied", m, OpenPanel);
@@ -147,7 +148,7 @@ internal sealed class AppCore : IHost, IDisposable
         Model.InputStatus = _input?.Status;
         Model.InputTrouble = Link == Link.Connected ? _input?.Trouble : null;
         if (_shell.Guard is not { } guard) return;
-        guard.Tell(_node.Peer, Config.ShareInput, Config.ArrivalRing);
+        guard.Tell(_node.Peer, Config);
         if (_changingGuard) return;
         (Model.GuardText, Model.GuardButton) = guard.State(_node.Peer, Config.ShareInput);
     }

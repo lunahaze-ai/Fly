@@ -86,6 +86,7 @@ internal abstract class LinuxInput : IInputSystem
     protected void ShowRing(string? display) { if (Ring != RingSize.Off) (_ring ??= new PointerRing(display, () => (Position, Screens))).Start(Ring); }
     public RingSize Ring { get; set; } = RingSize.Medium;
     public virtual bool SeesPointer => true;
+    public virtual InFront Front(int x, int y) => InFront.Windows; // Wayland doesn't tell
     public abstract void ShowArrival();
 
     // ---- lock screen and sleep ----

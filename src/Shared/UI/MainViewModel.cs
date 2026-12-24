@@ -254,6 +254,9 @@ internal sealed class MainViewModel : Observable
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
+    /// <summary>Shorter where the shortcut can't take the mouse over: then something else has to.</summary>
+    public IReadOnlyList<string> Crossings { get; set; } = ["Right away", "After a push", "Shortcut only"];
+    public int Crossing { get => Math.Min((int)_config.Crossing, Crossings.Count - 1); set { if (value >= 0 && value != Crossing) { _config.Crossing = (Crossing)value; Save(); } } }
     public int ArrivalRing { get => (int)_config.ArrivalRing; set { if (value >= 0 && value != ArrivalRing) { _config.ArrivalRing = (RingSize)value; Save(); } } }
     public string? InputStatus { get; set => Set(ref field, value); }
     /// <summary>For the first page: sharing is on, but something is in its way.</summary>

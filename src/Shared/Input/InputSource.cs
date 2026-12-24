@@ -6,9 +6,11 @@ namespace Fly;
 /// A key belongs to the computer where it was pressed until it is released, so no key can get stuck on either side.
 /// Shift, Ctrl, Alt and the Windows key come along with the mouse, and Caps Lock and Num Lock are the same on both sides.
 /// </summary>
+/// <param name="how">What takes the pointer over the edge.</param>
 /// <param name="stop">The shortcut was pressed while the mouse is here. Must not wait for anything.</param>
-internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<bool> ready, Action<InputEvent> send, Func<bool>? stop = null)
+internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<bool> ready, Action<InputEvent> send, Func<bool>? stop = null, Func<Crossing>? how = null)
 {
+    private readonly EdgeGate _gate = new(system, how);
     private const int Backspace = 0x08;
     private readonly Lock _lock = new();
     private readonly HashSet<int> _localKeys = [], _localButtons = [], _remoteButtons = [];
@@ -20,6 +22,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
 
     /// <summary>After a visit was cut short, the pointer stays here this long, or it would be gone again with the next movement.</summary>
     public int Rest { get; init; } = 1000;
+    internal Func<long> Clock { get; init; } = () => Environment.TickCount64;
     /// <summary>The edge that leads to the other computer.</summary>
     public Edge Way => edge();
     /// <summary>The pointer could cross now.</summary>
@@ -37,8 +40,9 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
     public int Visit { get; private set; }
 
     /// <param name="x">Where the pointer is.</param> <param name="tx">Where the movement would take it.</param>
+    /// <param name="slides">For systems that don't tell the whole movement at the edge: it went more along the edge than against it.</param>
     /// <returns>True: this computer must not see the event.</returns>
-    public bool Move(int x, int y, int tx, int ty)
+    public bool Move(int x, int y, int tx, int ty, bool slides = false)
     {
         lock (_lock)
         {
@@ -49,7 +53,9 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             }
             if (_localButtons.Count > 0) return false; // dragging something
             var way = edge();
-            if (system.Screens.Step(x, y, tx - x, ty - y, way).Crossed is not { } along || !ready() || Environment.TickCount64 < _restUntil) return false;
+            var step = system.Screens.Step(x, y, tx - x, ty - y, way);
+            if (step.Crossed is not { } along || !ready() || Environment.TickCount64 < _restUntil) return false;
+            if (!_gate.Opens(step.X, step.Y, tx - x, ty - y, way, Clock(), slides)) return false;
             Blocked = !system.SeesKeys;
             if (Blocked || !system.OnDesktop) return false;
             Enter(x, y, way, along, false);
@@ -63,7 +69,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
 
     private void Enter(int x, int y, Edge way, int along, bool jump)
     {
-        (Away, _left, _way, _movedX, _movedY) = (true, (x, y), way, 0, 0);
+        (Away, Blocked, _left, _way, _movedX, _movedY) = (true, false, (x, y), way, 0, 0);
         Visit = new Arrival(++_count, system.Locks, system.Screens.ScaleAt(x, y), jump).Pack();
         send(new(InputKind.Enter, along, (int)way + Visit * 4));
     }

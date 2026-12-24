@@ -108,6 +108,8 @@ internal interface IInputSystem : IDisposable
     RingSize Ring { set { } }
     /// <summary>Knows where the pointer is even when it hasn't come from the other computer.</summary>
     bool SeesPointer => true;
+    /// <summary>What is in front on the screen at this place. Asked by the hook, so it must be quick.</summary>
+    InFront Front(int x, int y) => InFront.Windows;
     /// <summary>The keyboard can be heard while the mouse is here, so the shortcut also works from here.</summary>
     bool HearsShortcut => true;
     /// <summary>What is missing before this works, for the settings page, or null.</summary>

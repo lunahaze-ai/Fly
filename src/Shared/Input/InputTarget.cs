@@ -2,9 +2,12 @@ namespace Fly;
 
 /// <summary>The computer that is being used from the other one. Plays the events, and lets go of everything when the visit ends for any reason.</summary>
 /// <param name="busy">True while this computer's own mouse is on the other one: both at once would go in circles.</param>
+/// <param name="how">What takes the pointer back over the edge.</param>
 /// <param name="held">Whether someone holds a key or button (negative) down on this computer itself.</param>
-internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int, bool>? held = null)
+internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int, bool>? held = null, Func<Crossing>? how = null)
 {
+    private readonly EdgeGate _gate = new(system, how);
+    internal Func<long> Clock { get; init; } = () => Environment.TickCount64;
     private readonly Lock _lock = new();
     private readonly HashSet<int> _keys = [], _buttons = [];
     private Edge _back;
@@ -60,7 +63,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                     (_restX, _restY) = (_restX - dx, _restY - dy);
                     if (dx == 0 && dy == 0) return null;
                     var s = system.Screens.Step(px, py, dx, dy, _back);
-                    if (s.Crossed is { } along && _buttons.Count == 0)
+                    if (s.Crossed is { } along && _buttons.Count == 0 && _gate.Opens(s.X, s.Y, dx, dy, _back, Clock(), leaves: false))
                     {
                         var (lx, ly) = system.Screens.Rest(px, py, dx, dy, _back);
                         if (_arrival.Scale != 0) Used = (_movedX - (int)Math.Round(lx / k), _movedY - (int)Math.Round(ly / k));

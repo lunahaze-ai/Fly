@@ -22,7 +22,7 @@ public class GuardWindowsTests
         int changes = 0;
         w.Changed += () => changes++;
         var rings = new List<RingSize>();
-        w.RingChanged += rings.Add;
+        w.LookChanged += (r, _) => rings.Add(r);
         var name = "FlyGuardTest-" + Guid.NewGuid().ToString("N");
         using var stop = new CancellationTokenSource();
         var serve = Task.Run(() => GuardHelper.ServePipeAsync(() => new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous), w, () => new(7, peer, true), stop.Token));
@@ -33,6 +33,10 @@ public class GuardWindowsTests
         await Say(new(true, Guid.NewGuid(), "6.6.6.6", 1, Ring: RingSize.Small)); // not from another user's Fly
         await Say(new(true, peer, "10.0.0.1", 52526, Ring: RingSize.Medium));
         Assert.Equal([RingSize.Medium, RingSize.Large, RingSize.Off, RingSize.Medium], rings);
+        var crossings = new List<Crossing>();
+        w.LookChanged += (_, c) => crossings.Add(c);
+        foreach (var c in new[] { Crossing.Push, Crossing.Push, (Crossing)9, Crossing.Edge }) await Say(new(true, peer, "10.0.0.1", 52526, Crossing: c));
+        Assert.Equal([Crossing.Push, Crossing.Edge], crossings);
         Assert.Equal(0, saved.Count);
         Assert.Equal(RingSize.Medium, System.Text.Json.JsonSerializer.Deserialize("{\"Share\":true}", GuardJson.Default.GuardWish)!.Ring); // from Fly 0.6
         changes = 0;
