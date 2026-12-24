@@ -68,8 +68,21 @@ public class OverlayTests
             x += 300;
         }
         x = 60;
-        foreach (var (s, p) in new[] { (TrayState.Connected, 0f), (TrayState.NoPeer, 0f), (TrayState.Busy, .3f), (TrayState.Busy, .8f) })
-            foreach (int n in new[] { 16, 20, 48 }) { using var b = TrayIcon.Picture(s, p, n, System.Drawing.Color.White); g.DrawImage(b, x, 200, n * 1.0f, n * 1.0f); x += n + 14; }
+        foreach (float? p in new float?[] { null, .3f, .8f })
+            foreach (int n in new[] { 16, 20, 24, 32, 48 }) { using var b = TrayIcon.Picture(p, n); g.DrawImage(b, x, 200, n * 1.0f, n * 1.0f); x += n + 14; }
         sheet.Save(Path.Combine(dir, "overlay.png"));
     });
+
+    [Fact]
+    public void TrayIconIsTheAppIcon()
+    {
+        foreach (int n in new[] { 16, 20, 24, 32 })
+        {
+            using var file = typeof(TrayIcon).Assembly.GetManifestResourceStream("Fly.ico")!;
+            using var icon = new System.Drawing.Icon(file, n, n);
+            using var app = icon.ToBitmap();
+            using var tray = TrayIcon.Picture(null, n);
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) Assert.Equal(app.GetPixel(x, y), tray.GetPixel(x, y));
+        }
+    }
 }

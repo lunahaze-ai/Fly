@@ -6,14 +6,12 @@ using System.Windows.Forms;
 
 namespace Fly;
 
-/// <summary>The tray icon, drawn in one colour like the Windows ones, its menu, and silent notifications.</summary>
+/// <summary>The tray icon (the same picture as the app icon), its menu, and silent notifications.</summary>
 internal sealed class TrayIcon : IDisposable
 {
     private readonly NotifyIcon _icon = new() { Visible = false };
-    private readonly Dictionary<(TrayState, int), Icon> _icons = [];
+    private readonly Dictionary<int, Icon> _icons = []; // by progress in tenths, or -1 without a transfer
     private Action? _onClick;
-    private Color _ink = Color.White;
-    private (TrayState State, int Percent, string Text) _now = (TrayState.NoPeer, 0, "Fly");
 
     public ContextMenuStrip Menu { get; } = new() { Font = new Font("Segoe UI", 9f), ShowImageMargin = false, ShowCheckMargin = true };
 
@@ -24,14 +22,14 @@ internal sealed class TrayIcon : IDisposable
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) click(); };
         Menu.HandleCreated += (_, _) => SystemTheme.RoundCorners(Menu.Handle);
         UseTheme();
+        Set(TrayState.NoPeer, 0, "Fly");
         _icon.Visible = true;
     }
 
     public void Set(TrayState state, int percent, string text)
     {
-        _now = (state, percent, text);
-        var key = (state, state == TrayState.Busy ? percent / 10 : 0);
-        if (!_icons.TryGetValue(key, out var icon)) _icons[key] = icon = Draw(state, key.Item2 / 10f, SystemInformation.SmallIconSize.Width, _ink);
+        int key = state == TrayState.Busy ? percent / 10 : -1;
+        if (!_icons.TryGetValue(key, out var icon)) _icons[key] = icon = Draw(key < 0 ? null : key / 10f, SystemInformation.SmallIconSize.Width);
         if (_icon.Icon != icon) _icon.Icon = icon;
         text = text.Length > 127 ? text[..127] : text;
         if (_icon.Text != text) _icon.Text = text;
@@ -41,15 +39,6 @@ internal sealed class TrayIcon : IDisposable
     {
         var theme = SystemTheme.Name();
         Menu.Renderer = theme == "Contrast" ? new ToolStripSystemRenderer() : new MenuLook(theme == "Dark");
-        var ink = theme == "Contrast" ? SystemColors.WindowText : SystemTheme.LightTaskbar() ? Color.FromArgb(27, 27, 27) : Color.White;
-        if (ink != _ink || _icon.Icon is null)
-        {
-            var old = _icons.Values.ToList();
-            _icons.Clear();
-            _ink = ink;
-            Set(_now.State, _now.Percent, _now.Text);
-            foreach (var i in old) i.Dispose();
-        }
     }
 
     // ---- notifications ----
@@ -86,40 +75,33 @@ internal sealed class TrayIcon : IDisposable
 
     // ---- drawing ----
 
-    /// <summary>Connected: a solid plane. Not connected: its outline. Busy: a plane above a line that fills.</summary>
-    internal static Bitmap Picture(TrayState s, float part, int n, Color ink)
+    /// <summary>The app icon. During a transfer, a line at its lower edge fills up.</summary>
+    internal static Bitmap Picture(float? part, int n)
     {
-        var bmp = new Bitmap(n, n);
+        using var file = typeof(TrayIcon).Assembly.GetManifestResourceStream("Fly.ico")!;
+        using var app = new Icon(file, n, n);
+        var bmp = app.ToBitmap();
+        if (bmp.Width != n) // a size that the file doesn't have
+        {
+            using var other = bmp;
+            bmp = new Bitmap(n, n);
+            using var scale = Graphics.FromImage(bmp);
+            scale.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            scale.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            scale.DrawImage(other, new Rectangle(0, 0, n, n));
+        }
+        if (part is not { } p) return bmp;
         using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        float line = Math.Max(1, n / 16f), k = s == TrayState.Busy ? n * 0.78f : n, x = (n - k) / 2;
-        PointF P(float a, float b) => new(x + a * k, b * k);
-        PointF nose = P(.95f, .06f), left = P(.05f, .42f), fold = P(.42f, .58f), tail = P(.60f, .95f);
-        using var brush = new SolidBrush(ink);
-        using var pen = new Pen(ink, line * 1.15f) { LineJoin = LineJoin.Round };
-        if (s == TrayState.NoPeer) g.DrawPolygon(pen, [P(.88f, .12f), P(.12f, .43f), fold, P(.59f, .87f)]);
-        else
-        {
-            g.FillPolygon(brush, [nose, left, fold, tail]);
-            g.CompositingMode = CompositingMode.SourceCopy; // the fold is cut out, so the taskbar shows through
-            using var cut = new Pen(Color.Transparent, line);
-            g.DrawLine(cut, fold, P(.72f, .28f));
-            g.CompositingMode = CompositingMode.SourceOver;
-        }
-        if (s == TrayState.Busy)
-        {
-            float h = 2 * line;
-            using var rail = new SolidBrush(Color.FromArgb(90, ink));
-            g.FillRectangle(rail, 0, n - h, n, h);
-            g.FillRectangle(brush, 0, n - h, n * Math.Max(0.08f, part), h);
-        }
+        int h = Math.Max(2, n / 8), x = Math.Max(2, n / 8), y = n - h - Math.Max(1, n / 16), w = n - 2 * x;
+        using var rail = new SolidBrush(Color.FromArgb(255, 20, 40, 120));
+        g.FillRectangle(rail, x, y, w, h);
+        g.FillRectangle(Brushes.White, x, y, w * Math.Max(0.1f, p), h);
         return bmp;
     }
 
-    private static Icon Draw(TrayState s, float part, int n, Color ink)
+    private static Icon Draw(float? part, int n)
     {
-        using var bmp = Picture(s, part, n, ink);
+        using var bmp = Picture(part, n);
         var h = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(h).Clone(); }
         finally { NativeMethods.DestroyIcon(h); }

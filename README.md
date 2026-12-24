@@ -18,7 +18,7 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 - **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Cut (Ctrl+X) is never sent.
 - **Send:** choose files with **Send files**. On Windows you can also drag them to the thin line at the screen edge or onto the panel. Existing files are never overwritten.
 - **After an interruption:** click the notification, or send the same files again. The transfer continues where it stopped.
-- **Tray icon:** a solid plane means connected, an outline means not connected, and a line below the plane shows a transfer. Click it to open the panel; click anywhere else to close it. In GNOME, a click opens a menu with **Open Fly**.
+- **Tray icon:** the same as the app icon. A line at its lower edge shows a transfer; point at it to see whether you are connected. Click it to open the panel; click anywhere else to close it. In GNOME, a click opens a menu with **Open Fly**.
 - **Updates:** Fly looks for a new release on GitHub every six hours and downloads it in the background. It restarts with the new version when nothing is being sent and the panel is closed; on Windows it also waits until the computer hasn't been used for three minutes. Copied files can still be pasted afterwards. You can turn this off, or install at once, in Settings.
 
 Fly keeps no list of what you sent or received.

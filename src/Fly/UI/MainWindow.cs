@@ -116,13 +116,6 @@ internal static class SystemTheme
         return k?.GetValue("AppsUseLightTheme") is 0 ? "Dark" : "Light";
     }
 
-    /// <summary>The taskbar has its own light or dark setting.</summary>
-    public static bool LightTaskbar()
-    {
-        using var k = Registry.CurrentUser.OpenSubKey(Personalize);
-        return k?.GetValue("SystemUsesLightTheme") is 1;
-    }
-
     /// <summary>The user's accent colour, in the lighter or darker shade that Windows uses for this theme.</summary>
     public static System.Drawing.Color Accent(bool dark)
     {

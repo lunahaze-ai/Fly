@@ -13,14 +13,13 @@ namespace Fly;
 /// <summary>The Linux side of the app: tray icon, panel, dialogs. Runs on the UI thread.</summary>
 internal sealed partial class App : Application, IShell
 {
-    private readonly Dictionary<(TrayState, int, bool), WindowIcon> _icons = [];
+    private readonly Dictionary<int, WindowIcon> _icons = []; // by progress in tenths, or -1 without a transfer
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(1) };
     private AppCore _core = null!;
     private Desktop _desktop = null!;
     private TrayIcon _tray = null!;
     private MainWindow? _window;
     private (Link, string, bool) _menuShows;
-    private (TrayState State, int Percent) _now;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -41,7 +40,6 @@ internal sealed partial class App : Application, IShell
         _tray = new TrayIcon { ToolTipText = "Fly", Menu = [], IsVisible = true };
         _tray.Clicked += (_, _) => { if (PanelVisible) HidePanel(); else _core.OpenPanel(); };
         TrayIcon.SetIcons(this, [_tray]);
-        ActualThemeVariantChanged += (_, _) => ApplyLook();
         _refresh.Tick += (_, _) => _core.Tick();
         _refresh.Start();
         life.Exit += (_, _) => { _refresh.Stop(); _core.Dispose(); _desktop.Dispose(); };
@@ -74,8 +72,9 @@ internal sealed partial class App : Application, IShell
 
     public void ShowState(TrayState state, TransferStatus? transfer, string text)
     {
-        _now = (state, transfer?.Percent ?? 0);
-        ApplyLook();
+        int key = state == TrayState.Busy ? (transfer?.Percent ?? 0) / 10 : -1;
+        if (!_icons.TryGetValue(key, out var icon)) _icons[key] = icon = Draw(key < 0 ? null : key / 10.0);
+        if (_tray.Icon != icon) _tray.Icon = icon;
         text = $"{_core.Model.Version}: {text}";
         if (_tray.ToolTipText != text) _tray.ToolTipText = text;
         var shows = (_core.Link, _core.PeerName, _core.Config.ClipboardSync);
@@ -103,36 +102,22 @@ internal sealed partial class App : Application, IShell
         }
     }
 
-    public void ApplyLook()
-    {
-        // GNOME's top bar is dark in both themes.
-        bool white = ActualThemeVariant == ThemeVariant.Dark || (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "").Contains("GNOME");
-        var key = (_now.State, _now.State == TrayState.Busy ? _now.Percent / 10 : 0, white);
-        if (!_icons.TryGetValue(key, out var icon)) _icons[key] = icon = Draw(key.State, key.Item2 / 10.0, white ? Colors.White : Color.FromRgb(27, 27, 27));
-        if (_tray.Icon != icon) _tray.Icon = icon;
-    }
+    public void ApplyLook() { } // the tray icon is the same in every theme
 
-    /// <summary>The same plane as on Windows. Connected: solid. Not connected: its outline. Busy: above a line that fills.</summary>
-    private static WindowIcon Draw(TrayState s, double part, Color color)
+    /// <summary>The app icon. During a transfer, a line at its lower edge fills up.</summary>
+    private static WindowIcon Draw(double? part)
     {
-        const double N = 48, Line = N / 16;
-        double k = s == TrayState.Busy ? N * 0.78 : N, x = (N - k) / 2;
-        Point P(double a, double b) => new(x + a * k, b * k);
-        var ink = new SolidColorBrush(color);
-        using var bmp = new RenderTargetBitmap(new PixelSize((int)N, (int)N));
+        const int N = 48;
+        using var file = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Fly/Assets/fly.png"));
+        using var app = Bitmap.DecodeToWidth(file, N, BitmapInterpolationMode.HighQuality);
+        using var bmp = new RenderTargetBitmap(new PixelSize(N, N));
         using (var g = bmp.CreateDrawingContext())
         {
-            if (s == TrayState.NoPeer)
-                g.DrawGeometry(null, new Pen(ink, Line * 1.15, lineJoin: PenLineJoin.Round), new PolylineGeometry([P(.88, .12), P(.12, .43), P(.42, .58), P(.59, .87), P(.88, .12)], false));
-            else // two parts with a gap: the fold
+            g.DrawImage(app, new Rect(0, 0, N, N));
+            if (part is { } p)
             {
-                g.DrawGeometry(ink, null, new PolylineGeometry([P(.95, .06), P(.05, .42), P(.40, .56)], true));
-                g.DrawGeometry(ink, null, new PolylineGeometry([P(.95, .06), P(.44, .60), P(.60, .95)], true));
-            }
-            if (s == TrayState.Busy)
-            {
-                g.FillRectangle(new SolidColorBrush(color, 0.35), new Rect(0, N - 2 * Line, N, 2 * Line));
-                g.FillRectangle(ink, new Rect(0, N - 2 * Line, N * Math.Max(0.08, part), 2 * Line));
+                g.FillRectangle(new SolidColorBrush(Color.FromRgb(20, 40, 120)), new Rect(6, 39, 36, 6));
+                g.FillRectangle(Brushes.White, new Rect(6, 39, 36 * Math.Max(0.1, p), 6));
             }
         }
         var png = new MemoryStream();
