@@ -34,6 +34,7 @@ public class InputTests
         public void Adopt(int c, bool down) => Adopted.Enqueue($"{KeyCode.Vk(c):X} {down}");
         public void KeepMenusShut() => Interlocked.Increment(ref Shut);
         public void ShowArrival() => Interlocked.Increment(ref Rings);
+        public RingSize Ring { get; set; }
         public void Park() => Hidden = true;
         public void Unpark(int x, int y) { Hidden = false; Position = (x, y); }
         public void Listen(InputSource? s) { }
@@ -271,6 +272,16 @@ public class InputTests
         t.La.Source.Key(Ctrl, true, 5); t.La.Source.Key(Alt, true, 6); t.La.Source.Key(Backspace, true, 7);
         await Until(() => t.Lb.Target.Active, "over by the shortcut");
         Assert.Empty(t.B.Log);
+    }
+
+    [Fact] public async Task RingSizeIsShownWhenChosen()
+    {
+        using var t = await new Two().Start();
+        Assert.Equal((RingSize.Medium, 0), (t.A.Ring, t.A.Rings));
+        t.Ca.ArrivalRing = RingSize.Large; t.La.Apply(); t.La.Apply();
+        Assert.Equal((RingSize.Large, 1), (t.A.Ring, t.A.Rings)); // once
+        t.Ca.ArrivalRing = RingSize.Off; t.La.Apply();
+        Assert.Equal((RingSize.Off, RingSize.Medium), (t.A.Ring, t.B.Ring)); // each computer has its own
     }
 
     [Fact] public async Task ShortcutWorksBothWays()

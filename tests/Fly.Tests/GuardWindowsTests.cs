@@ -21,12 +21,21 @@ public class GuardWindowsTests
         var w = new GuardWishes(peer, true, IPEndPoint.Parse("10.0.0.1:52526"), (s, a) => saved.Add($"{s} {a}"));
         int changes = 0;
         w.Changed += () => changes++;
+        var rings = new List<RingSize>();
+        w.RingChanged += rings.Add;
         var name = "FlyGuardTest-" + Guid.NewGuid().ToString("N");
         using var stop = new CancellationTokenSource();
         var serve = Task.Run(() => GuardHelper.ServePipeAsync(() => new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous), w, () => new(7, peer, true), stop.Token));
         async Task Say(GuardWish x) => Assert.Equal(new GuardState(7, peer, true), await GuardClient.AskAsync(x, default, name));
         await Say(new(true, peer, "10.0.0.1", 52526));
         Assert.Equal((0, 0), (changes, saved.Count));
+        foreach (var size in new[] { RingSize.Large, RingSize.Large, (RingSize)9, RingSize.Off }) await Say(new(true, peer, "10.0.0.1", 52526, Ring: size));
+        await Say(new(true, Guid.NewGuid(), "6.6.6.6", 1, Ring: RingSize.Small)); // not from another user's Fly
+        await Say(new(true, peer, "10.0.0.1", 52526, Ring: RingSize.Medium));
+        Assert.Equal([RingSize.Medium, RingSize.Large, RingSize.Off, RingSize.Medium], rings);
+        Assert.Equal(0, saved.Count);
+        Assert.Equal(RingSize.Medium, System.Text.Json.JsonSerializer.Deserialize("{\"Share\":true}", GuardJson.Default.GuardWish)!.Ring); // from Fly 0.6
+        changes = 0;
         await Say(new(true, Guid.NewGuid(), "6.6.6.6", 1)); // paired with another computer, or another user's Fly
         Assert.False(w.Share);
         await Say(new(true, peer, "10.0.0.2", 52526));
@@ -94,14 +103,17 @@ public class GuardWindowsTests
             {
                 Assert.True(SetThreadDesktop(d));
                 using var ring = new ArrivalRing();
+                ring.Start(RingSize.Off);
+                Assert.False(IsWindowVisible(ring.Handle));
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                ring.ShowNow();
+                ring.ShowNow(RingSize.Medium);
                 Assert.InRange(clock.ElapsedMilliseconds, 0, 30); // the input hook shares its thread
                 Assert.True(IsWindowVisible(ring.Handle));
                 while (clock.ElapsedMilliseconds < 1500 && IsWindowVisible(ring.Handle)) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
                 Assert.InRange(clock.ElapsedMilliseconds, 600, 1100);
-                ring.ShowNow(); // and once more
-                Assert.True(IsWindowVisible(ring.Handle));
+                int Width(RingSize size) { ring.ShowNow(size); Assert.True(IsWindowVisible(ring.Handle)); var r = new int[4]; GetWindowRect(ring.Handle, r); return r[2] - r[0]; }
+                int large = Width(RingSize.Large), small = Width(RingSize.Small); // and again, while the one before still shows
+                Assert.InRange((double)large / small, 2.1, 2.5);
             }
             catch (Exception e) { failed = e; }
         });
@@ -124,7 +136,7 @@ public class GuardWindowsTests
             for (int i = 0; i < at.Length; i++)
             {
                 double scale = row == 4 ? 1 : 2;
-                int side = Ripple.Side(scale);
+                int side = new Ripple(0).Side(scale);
                 var pixels = new uint[side * side];
                 var accent = SystemTheme.Accent(false);
                 new Ripple(accent.ToArgb() & 0xFFFFFF).Draw(at[i], scale, pixels);
@@ -138,12 +150,20 @@ public class GuardWindowsTests
             }
         }
         sheet.Save(Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName, "Ripple.png"));
+        foreach (var size in Enum.GetValues<RingSize>())
+            foreach (var strong in new[] { false, true })
+            {
+                var r = new Ripple(0xFF, size, false, strong);
+                int n = r.Side(1.5);
+                var p = new uint[n * n];
+                for (double at1 = 0; at1 < 1; at1 += 0.05) { r.Draw(at1, 1.5, p); for (int e = 0; e < n; e++) Assert.True(p[e] == 0 && p[e * n] == 0, $"{size} is cut off at the edge"); }
+            }
         // Nothing is left at the end, and drawing takes next to no time: the mouse waits for the thread that does it.
-        var last = new uint[Ripple.Side(2) * Ripple.Side(2)];
-        new Ripple(0xFF).Draw(1, 2, last);
+        var last = new uint[new Ripple(0, RingSize.Large).Side(2) * new Ripple(0, RingSize.Large).Side(2)];
+        new Ripple(0xFF, RingSize.Large).Draw(1, 2, last);
         Assert.All(last, p => Assert.Equal(0u, p));
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < 100; i++) new Ripple(0xFF).Draw(i / 100.0, 2, last);
+        for (int i = 0; i < 100; i++) new Ripple(0xFF, RingSize.Large).Draw(i / 100.0, 2, last);
         Assert.InRange(clock.Elapsed.TotalMilliseconds / 100, 0, 3);
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "FlyTests", "ui", "ripple.txt"), $"{clock.Elapsed.TotalMilliseconds / 100:0.00} ms a frame at 200%");
     }
@@ -167,6 +187,7 @@ public class GuardWindowsTests
 
     [DllImport("user32")] private static extern bool SetThreadDesktop(IntPtr d);
     [DllImport("user32")] private static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32")] private static extern bool GetWindowRect(IntPtr w, [MarshalAs(UnmanagedType.LPArray, SizeConst = 4), Out] int[] r);
     [DllImport("user32", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode)] private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
     [DllImport("user32", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode)] private static extern IntPtr OpenDesktop(string name, int flags, bool inherit, uint access);
     [DllImport("user32")] private static extern bool CloseDesktop(IntPtr d);

@@ -126,6 +126,35 @@ public class DesktopInputTests
         X.XCloseDisplay(d);
     }
 
+    /// <summary>The plain ring, because there is nothing here that could show a see-through one.</summary>
+    [Fact] public async Task X11RingSizes()
+    {
+        var at = Environment.GetEnvironmentVariable("FLY_TEST_DISPLAYS")!.Split(' ')[1];
+        using var i = new X11Input(at);
+        i.MoveTo(200, 150);
+        nint d = X.XOpenDisplay(at);
+        unsafe int Size()
+        {
+            int found = 0;
+            XQueryTree(d, X.XDefaultRootWindow(d), out _, out _, out var all, out uint n);
+            for (int k = 0; k < n; k++)
+                if (XGetGeometry(d, all[k], out _, out int x, out int y, out uint w, out uint h, out _, out _) != 0 && w == h && x == 200 - w / 2 && y == 150 - h / 2) found = (int)w;
+            if (n > 0) X.XFree((nint)all);
+            return found;
+        }
+        void Show(RingSize size) { i.Ring = size; i.ShowArrival(); }
+        Show(RingSize.Off); await Task.Delay(200); Assert.Equal(0, Size());
+        Show(RingSize.Small); await Until(() => Size() == 28, "small");
+        Show(RingSize.Large); await Until(() => Size() == 64, "large at once, although the small one was still there", 400);
+        await Until(() => Size() == 0, "gone", 1500);
+        Show(RingSize.Medium); await Until(() => Size() == 40, "medium");
+        await Until(() => Size() == 0, "gone again", 1500);
+        X.XCloseDisplay(d);
+    }
+
+    [DllImport("libX11.so.6")] private static extern unsafe int XQueryTree(nint d, nint w, out nint root, out nint parent, out nint* children, out uint count);
+    [DllImport("libX11.so.6")] private static extern int XGetGeometry(nint d, nint w, out nint root, out int x, out int y, out uint width, out uint height, out uint border, out uint depth);
+
     // ---- Wayland ----
 
     /// <summary>GNOME's own remote control, which needs no permission in a test session: stands in for a mouse and keyboard.</summary>

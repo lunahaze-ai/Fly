@@ -27,6 +27,7 @@ internal sealed class WaylandInput(string folder) : LinuxInput
 
     public override ScreenMap Screens => _screens;
     public override (int X, int Y) Position => _at;
+    public override bool SeesPointer => false; // only where it was when this program moved it last
     public override bool CanPlay => _out is { } o && o.Has(Ei.Can.Absolute) && o.Has(Ei.Can.Keyboard);
     public override string? Problem => _outProblem ?? _inProblem;
 

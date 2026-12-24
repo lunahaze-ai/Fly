@@ -254,6 +254,7 @@ internal sealed class MainViewModel : Observable
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
+    public int ArrivalRing { get => (int)_config.ArrivalRing; set { if (value >= 0 && value != ArrivalRing) { _config.ArrivalRing = (RingSize)value; Save(); } } }
     public string? InputStatus { get; set => Set(ref field, value); }
     /// <summary>For the first page: sharing is on, but something is in its way.</summary>
     public string? InputTrouble { get; set => Set(ref field, value); }

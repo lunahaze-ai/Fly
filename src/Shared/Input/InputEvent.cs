@@ -104,6 +104,10 @@ internal interface IInputSystem : IDisposable
     void KeepMenusShut() { }
     /// <summary>Shows for a moment where the pointer is. Doesn't wait.</summary>
     void ShowArrival() { }
+    /// <summary>How <see cref="ShowArrival"/> does it.</summary>
+    RingSize Ring { set { } }
+    /// <summary>Knows where the pointer is even when it hasn't come from the other computer.</summary>
+    bool SeesPointer => true;
     /// <summary>The keyboard can be heard while the mouse is here, so the shortcut also works from here.</summary>
     bool HearsShortcut => true;
     /// <summary>What is missing before this works, for the settings page, or null.</summary>

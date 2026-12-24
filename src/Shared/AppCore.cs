@@ -45,7 +45,7 @@ internal interface IGuard : IDisposable
     /// <summary>For the settings page: a line, and what the button does. No text: nothing to show.</summary>
     (string? Text, string? Button) State(PeerRecord? peer, bool share);
     /// <summary>What the user wants now. The guard hears of it soon.</summary>
-    void Tell(PeerRecord? peer, bool share);
+    void Tell(PeerRecord? peer, bool share, RingSize ring);
     bool NeedsPairing { get; }
     /// <summary>Asks for administrator rights. An address: installs and pairs. Null: removes.</summary>
     Task ChangeAsync(System.Net.IPEndPoint? address, Identity me, Guid peer);
@@ -147,7 +147,7 @@ internal sealed class AppCore : IHost, IDisposable
         Model.InputStatus = _input?.Status;
         Model.InputTrouble = Link == Link.Connected ? _input?.Trouble : null;
         if (_shell.Guard is not { } guard) return;
-        guard.Tell(_node.Peer, Config.ShareInput);
+        guard.Tell(_node.Peer, Config.ShareInput, Config.ArrivalRing);
         if (_changingGuard) return;
         (Model.GuardText, Model.GuardButton) = guard.State(_node.Peer, Config.ShareInput);
     }

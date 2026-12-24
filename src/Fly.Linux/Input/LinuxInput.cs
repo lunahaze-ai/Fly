@@ -83,7 +83,9 @@ internal abstract class LinuxInput : IInputSystem
 
     private PointerRing? _ring;
     /// <param name="display">The X server to draw on.</param>
-    protected void ShowRing(string? display) => (_ring ??= new PointerRing(display, () => (Position, Screens))).Start();
+    protected void ShowRing(string? display) { if (Ring != RingSize.Off) (_ring ??= new PointerRing(display, () => (Position, Screens))).Start(Ring); }
+    public RingSize Ring { get; set; } = RingSize.Medium;
+    public virtual bool SeesPointer => true;
     public abstract void ShowArrival();
 
     // ---- lock screen and sleep ----

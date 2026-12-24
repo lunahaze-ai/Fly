@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace Fly;
 
 internal enum Edge { Left, Right, Top, Bottom }
+internal enum RingSize { Off, Small, Medium, Large }
 
 internal sealed class AppConfig
 {
@@ -22,6 +23,8 @@ internal sealed class AppConfig
     public bool ShareInput { get; set; }
     /// <summary>On which side of this screen the other computer is.</summary>
     public Edge PeerSide { get; set; } = Edge.Right;
+    /// <summary>The ring that shows where the pointer arrived on this computer.</summary>
+    public RingSize ArrivalRing { get; set; } = RingSize.Medium;
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
     /// <summary>The program path that the firewall question was already asked for.</summary>

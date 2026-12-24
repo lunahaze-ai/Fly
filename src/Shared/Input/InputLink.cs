@@ -61,9 +61,17 @@ internal sealed class InputLink : IDisposable
         _ = Task.Run(RunAsync);
     }
 
+    private RingSize? _ring;
+
     /// <summary>The setting changed.</summary>
     public void Apply()
     {
+        if (_config.ArrivalRing != _ring)
+        {
+            bool chosen = _ring is not null;
+            _system.Ring = (_ring = _config.ArrivalRing).Value;
+            if (chosen && _system.SeesPointer) _system.ShowArrival(); // so that the user sees what they chose
+        }
         if (!_config.ShareInput) { Source.Return(); Target.Release(); lock (_lock) _session?.Cancel(); }
         _system.Listen(_config.ShareInput ? Source : null);
     }

@@ -101,5 +101,7 @@ public class AppTests
         await Task.Delay(500);
         Assert.Equal(((int)Edge.Bottom, (int)Edge.Top, nameof(MainViewModel.PeerSide)), (a.Model.PeerSide, b.Model.PeerSide, raised)); // and it doesn't echo
         Assert.Equal(Edge.Bottom, a.Saved.PeerSide);
+        a.Do(() => a.Model.ArrivalRing = (int)RingSize.Off);
+        Assert.Equal((RingSize.Off, RingSize.Medium), (a.Saved.ArrivalRing, b.Saved.ArrivalRing));
     }
 }

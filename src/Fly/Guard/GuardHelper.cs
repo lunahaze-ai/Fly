@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 namespace Fly;
 
-/// <summary>What the user's Fly tells the guard. Any program can send this, so it can only say where the other computer may be, and stop or allow sharing with it.</summary>
-internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false);
+/// <summary>What the user's Fly tells the guard. Any program can send this, so it can only say where the other computer may be, stop or allow sharing with it, and choose the ring.</summary>
+internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false, RingSize Ring = RingSize.Medium);
 internal sealed record GuardState(int Version, Guid Peer, bool Connected);
 
 [JsonSerializable(typeof(GuardWish)), JsonSerializable(typeof(GuardState))]
@@ -40,6 +40,18 @@ internal static class GuardStore
         using var k = Registry.LocalMachine.OpenSubKey(Path, true);
         k?.SetValue("Share", share ? 1 : 0);
         k?.SetValue("Address", address.ToString());
+    }
+
+    public static RingSize LoadRing()
+    {
+        using var k = Registry.LocalMachine.OpenSubKey(Path);
+        return k?.GetValue("Ring") is int n && Enum.IsDefined((RingSize)n) ? (RingSize)n : RingSize.Medium;
+    }
+
+    public static void SaveRing(RingSize ring)
+    {
+        using var k = Registry.LocalMachine.OpenSubKey(Path, true);
+        k?.SetValue("Ring", (int)ring);
     }
 
     /// <summary>The access list is there before the key is.</summary>
@@ -79,8 +91,9 @@ internal static class GuardHelper
         using var end = EventWaitHandle.OpenExisting(stop);
         using var cts = new CancellationTokenSource();
         var (share, address) = GuardStore.LoadWish();
-        using var input = new EverywhereInput();
+        using var input = new EverywhereInput { Ring = GuardStore.LoadRing() };
         using var wishes = new GuardWishes(peer.Peer, share, address, GuardStore.SaveWish);
+        wishes.RingChanged += r => { input.Ring = r; GuardStore.SaveRing(r); };
         InputTarget? target = null;
         var source = new InputSource(input, () => Edge.Right, () => false, _ => { }, () =>
         {
@@ -147,7 +160,9 @@ internal sealed class GuardWishes(Guid peer, bool share, IPEndPoint? address, Ac
 {
     private readonly Lock _lock = new();
     private bool _paused;
+    private RingSize? _ring;
     public event Action? Changed;
+    public event Action<RingSize>? RingChanged;
     public bool Share { get { lock (_lock) return share && !_paused; } }
     public IPEndPoint? Address { get { lock (_lock) return address; } }
 
@@ -157,6 +172,7 @@ internal sealed class GuardWishes(Guid peer, bool share, IPEndPoint? address, Ac
         {
             // Paired with another computer or with none, or Fly was closed: rest, but remember nothing.
             bool pause = w.Quit || w.Peer != peer;
+            if (!pause && w.Ring != _ring && Enum.IsDefined(w.Ring)) { _ring = w.Ring; RingChanged?.Invoke(w.Ring); }
             bool same = pause == _paused;
             _paused = pause;
             if (!pause && IPAddress.TryParse(w.Ip, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && w.Port is > 0 and < 65536)

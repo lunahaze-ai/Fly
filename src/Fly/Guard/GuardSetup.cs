@@ -198,9 +198,9 @@ internal sealed class GuardClient : IGuard
 
     public bool NeedsPairing => !_installed || _wish is { Share: true } w && w.Peer != default && _state is { } s && (s.Peer != w.Peer || s.Version != Guard.Version);
 
-    public void Tell(PeerRecord? p, bool share)
+    public void Tell(PeerRecord? p, bool share, RingSize ring)
     {
-        var w = new GuardWish(share, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0);
+        var w = new GuardWish(share, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0, Ring: ring);
         if (w == _wish) return;
         _wish = w;
         _changed.Release();

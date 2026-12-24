@@ -169,7 +169,8 @@ internal sealed unsafe class WindowsInput : IInputSystem
         SetCursorPos(x, y);
     }, null);
 
-    public void ShowArrival() => _hooks?.Post(_ => _ring?.Start(), null);
+    public void ShowArrival() => _hooks?.Post(_ => _ring?.Start(Ring), null);
+    public RingSize Ring { get; set; } = RingSize.Medium;
 
     /// <summary>A small window that can't be seen and shows no pointer. Clicks never reach it: they are on the other computer.</summary>
     private sealed class Blank : Form

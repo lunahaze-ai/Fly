@@ -85,6 +85,7 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     public (bool Caps, bool Num)? Locks => Run(() => { Attach(); return _inner.Locks; });
     public void KeepMenusShut() => Do(() => { _inner.KeepMenusShut(); return true; });
     public void ShowArrival() => _inner.ShowArrival();
+    public RingSize Ring { set => _inner.Ring = value; }
     public bool OnDesktop => Do(() => true);
     public bool SeesKeys => true;
     public event Action? Interrupted { add { } remove { } } // a change of desktop is nothing special here

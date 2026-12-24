@@ -25,21 +25,21 @@ internal sealed unsafe class ArrivalRing : Form
         _timer.Tick += (_, _) => Step();
         // Now, because the first arrival, and with it the mouse, shouldn't wait for it.
         _ = Handle;
-        Prepare();
+        Prepare(RingSize.Medium);
         _ripple.Draw(0.5, _scale, new(_pixels, _side * _side));
     }
 
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.Style = unchecked((int)0x80000000); p.ExStyle |= 0x08000000 | 0x80000 | 0x80 | 0x20 | 0x8; return p; } }
 
-    public void Start() { if (!OverlayWindow.FullScreenApp()) ShowNow(); }
+    public void Start(RingSize size) { if (size != RingSize.Off && !OverlayWindow.FullScreenApp()) ShowNow(size); }
 
-    internal void ShowNow()
+    internal void ShowNow(RingSize size)
     {
-        Prepare();
+        Prepare(size);
         _since = System.Diagnostics.Stopwatch.GetTimestamp();
         Step();
-        ShowWindow(Handle, 8); // without making it active
+        SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x53); // above everything, without making it active
         _timer.Start();
     }
 
@@ -57,17 +57,19 @@ internal sealed unsafe class ArrivalRing : Form
     }
 
     /// <summary>For the screen that the pointer is on, and as the user wants it now.</summary>
-    private void Prepare()
+    private void Prepare(RingSize size)
     {
         bool strong = SystemInformation.HighContrast;
         int moves = 1;
         SystemParametersInfo(0x1042, 0, &moves, 0); // "Animation effects" in the Windows settings
-        _ripple = new Ripple((strong ? SystemColors.Highlight : SystemTheme.Accent(false)).ToArgb() & 0xFFFFFF, moves == 0, strong);
+        _ripple = new Ripple((strong ? SystemColors.Highlight : SystemTheme.Accent(false)).ToArgb() & 0xFFFFFF, size, moves == 0, strong);
         GetCursorPos(out var at);
         double scale = GetDpiForMonitor(MonitorFromPoint(at, 2), 0, out int dpi, out _) == 0 ? dpi / 96.0 : 1;
-        if (scale == _scale) return;
+        _scale = scale;
+        int side = _ripple.Side(scale);
+        if (side == _side) return;
         Free();
-        (_scale, _side) = (scale, Ripple.Side(scale));
+        _side = side;
         var head = new BitmapHead { Size = 40, Width = _side, Height = -_side, Planes = 1, Bits = 32 };
         _bitmap = CreateDIBSection(0, &head, 0, out _pixels, 0, 0);
         _dc = CreateCompatibleDC(0);
@@ -88,6 +90,7 @@ internal sealed unsafe class ArrivalRing : Form
     [StructLayout(LayoutKind.Sequential, Size = 40)] private struct BitmapHead { public int Size, Width, Height; public short Planes, Bits; }
     [DllImport("user32")] private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr screen, Point* to, Size* size, IntPtr dc, Point* from, int key, int* blend, int flags);
     [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32")] private static extern bool GetCursorPos(out Point p);
     [DllImport("user32")] private static extern IntPtr MonitorFromPoint(Point p, uint flags);
     [DllImport("user32", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int number, int* value, int how);

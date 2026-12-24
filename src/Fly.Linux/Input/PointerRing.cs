@@ -12,18 +12,23 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
 {
     private long _since;
     private int _shown;
-    private readonly Task<Ripple> _look = Task.Run(Look);
+    private volatile RingSize _size;
+    private readonly Task<(int Colour, bool Calm)> _look = Task.Run(Look);
 
-    public void Start()
+    public void Start(RingSize size)
     {
+        _size = size;
         Interlocked.Exchange(ref _since, Stopwatch.GetTimestamp());
-        if (Interlocked.Exchange(ref _shown, 1) == 0) new Thread(() => { try { Show(); } catch (DllNotFoundException) { } finally { _shown = 0; } }) { IsBackground = true, Name = "Ring" }.Start();
+        if (Interlocked.Exchange(ref _shown, 1) == 0) new Thread(() => { try { do Show(); while (Time < 1 && _again); } catch (DllNotFoundException) { } finally { _shown = 0; } }) { IsBackground = true, Name = "Ring" }.Start();
     }
 
+    private bool _again; // in another size, chosen just now
     private double Time => Stopwatch.GetElapsedTime(Interlocked.Read(ref _since)).TotalMilliseconds / Ripple.Lasts;
 
     private void Show()
     {
+        _again = false;
+        var size = _size;
         var d = X.XOpenDisplay(display);
         if (d == 0) return;
         X.OwnDisplays[d] = true;
@@ -35,22 +40,22 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
             double scale = screens.ScaleAt(at.X, at.Y) / 100.0;
             var visual = stackalloc byte[64]; // XVisualInfo, which starts with the visual itself
             bool clear = X.XGetSelectionOwner(d, X.XInternAtom(d, $"_NET_WM_CM_S{number}", 0)) != 0 && XMatchVisualInfo(d, number, 32, 4, visual) != 0;
-            var ripple = _look.Wait(150) ? _look.Result : new Ripple(Blue);
-            if (clear) Soft(d, *(nint*)visual, ripple, scale); else Plain(d, number, scale);
+            var (colour, calm) = _look.Wait(150) ? _look.Result : (Blue, false);
+            if (clear) Soft(d, *(nint*)visual, new(colour, size, calm), size, scale); else Plain(d, number, size, scale);
         }
         finally { X.OwnDisplays.TryRemove(d, out _); X.XCloseDisplay(d); } // takes the window along
     }
 
-    private void Soft(IntPtr d, nint visual, Ripple ripple, double scale)
+    private void Soft(IntPtr d, nint visual, Ripple ripple, RingSize size, double scale)
     {
-        int side = Ripple.Side(scale);
+        int side = ripple.Side(scale);
         var w = Window(d, side, 32, visual);
         var pixels = new uint[side * side];
         fixed (uint* p = pixels)
         {
             var gc = XCreateGC(d, w, 0, 0);
             var image = XCreateImage(d, visual, 32, 2, 0, p, (uint)side, (uint)side, 32, 0);
-            Follow(d, w, side, () =>
+            Follow(d, w, side, size, () =>
             {
                 ripple.Draw(Math.Min(1, Time), scale, pixels);
                 XPutImage(d, w, gc, image, 0, 0, 0, 0, (uint)side, (uint)side);
@@ -59,9 +64,9 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         }
     }
 
-    private void Plain(IntPtr d, int number, double scale)
+    private void Plain(IntPtr d, int number, RingSize size, double scale)
     {
-        int side = (int)(40 * scale);
+        int side = (int)(size switch { RingSize.Small => 28, RingSize.Large => 64, _ => 40 } * scale);
         var w = Window(d, side, XDefaultDepth(d, number), XDefaultVisual(d, number));
         // Blue between two white lines, so that it shows on light and on dark.
         nint shape, colours;
@@ -69,7 +74,7 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         XSetWindowBackgroundPixmap(d, w, colours);
         fixed (byte* b = Bits(side, 0)) shape = XCreateBitmapFromData(d, w, b, (uint)side, (uint)side);
         XShapeCombineMask(d, w, 0, 0, 0, shape, 0);
-        Follow(d, w, side, () => { });
+        Follow(d, w, side, size, () => { });
     }
 
     private nint Window(IntPtr d, int side, int depth, nint visual)
@@ -84,11 +89,12 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         return w;
     }
 
-    private void Follow(IntPtr d, nint w, int side, Action draw)
+    private void Follow(IntPtr d, nint w, int side, RingSize size, Action draw)
     {
         X.XMapRaised(d, w);
         while (Time < 1)
         {
+            if (_size != size) { _again = true; return; }
             var (at, _) = where();
             XMoveWindow(d, w, at.X - side / 2, at.Y - side / 2);
             draw();
@@ -102,7 +108,7 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
     private const int Blue = 0x3584E4;
 
     /// <summary>GNOME's accent colour, which it has since version 47, and whether things may move.</summary>
-    private static Ripple Look() => new(Read("accent-color") switch
+    private static (int, bool) Look() => (Read("accent-color") switch
     {
         "teal" => 0x2190A4, "green" => 0x3A944A, "yellow" => 0xC88800, "orange" => 0xED5B00, "pink" => 0xD56199, "red" => 0xE62D42, "purple" => 0x9141AC, "slate" => 0x6F8396, _ => Blue,
     }, Read("enable-animations") == "false");
