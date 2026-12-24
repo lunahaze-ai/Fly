@@ -55,7 +55,7 @@
 
                     <!-- Paired -->
                     <StackPanel IsVisible="{Binding Paired}">
-                        <DockPanel Margin="16,0,8,0" ToolTip.Tip="Ctrl+C here, Ctrl+V on the other computer"><ToggleSwitch IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share copied files" /><TextBlock Text="Share copied files" VerticalAlignment="Center" /></DockPanel>
+                        <DockPanel Margin="16,0,8,0" ToolTip.Tip="Ctrl+C here, Ctrl+V on the other computer"><ToggleSwitch IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" /><TextBlock Text="Share the clipboard" VerticalAlignment="Center" /></DockPanel>
                         <DockPanel Margin="16,6,8,4" IsVisible="{Binding PendingTitle, Converter={StaticResource Show}}">
                             <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding DismissPending}" AutomationProperties.Name="Don't send the large copy"><Path Classes="icon" Data="{StaticResource Close}" /></Button>
                             <Button DockPanel.Dock="Right" Classes="accent" Content="Send" Command="{Binding SendPending}" Margin="10,0,2,0" AutomationProperties.Name="Send the large copy" />

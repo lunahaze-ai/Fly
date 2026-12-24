@@ -34,7 +34,7 @@
 
                 <!-- Paired -->
                 <StackPanel Visibility="{Binding Paired, Converter={StaticResource Show}}">
-                    <CheckBox Style="{StaticResource Switch}" Margin="16,0" IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share copied files" ToolTip="Ctrl+C here, Ctrl+V on the other computer"><TextBlock Style="{StaticResource Body}" Text="Share copied files" /></CheckBox>
+                    <CheckBox Style="{StaticResource Switch}" Margin="16,0" IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" ToolTip="Ctrl+C here, Ctrl+V on the other computer"><TextBlock Style="{StaticResource Body}" Text="Share the clipboard" /></CheckBox>
 
                     <DockPanel Margin="16,6,8,4" Visibility="{Binding PendingTitle, Converter={StaticResource Show}}">
                         <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" Command="{Binding DismissPending}" AutomationProperties.Name="Don't send the large copy" />

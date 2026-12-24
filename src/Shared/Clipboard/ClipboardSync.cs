@@ -1,16 +1,18 @@
 namespace Fly;
 
 /// <summary>Ctrl+C here, Ctrl+V there. Runs on the UI thread; transfers run in the background.</summary>
-internal sealed class ClipboardFileSync : IDisposable
+internal sealed class ClipboardSync : IDisposable
 {
     private readonly AppConfig _config;
     private readonly TransferNode _node;
-    private readonly IFileClipboard _board;
+    private readonly IClipboard _board;
     private readonly ClipboardPolicy _policy = new();
     private readonly StagingManager _staging;
     private readonly System.Threading.Timer _cleaner;
     private CancellationTokenSource? _sending;
-    private bool _peerHolds; // the peer may still show files from a shared copy
+    private bool _peerHolds; // the peer may still hold a shared copy
+    private bool _sentSecret;
+    private (ClipContent Content, long Since)? _shared; // on both computers since then
     private int _localCopies;
 
     /// <summary>A copy that is waiting for the user's click because of its size.</summary>
@@ -21,7 +23,7 @@ internal sealed class ClipboardFileSync : IDisposable
     public event Action<ReceivedBatch, bool>? Arrived;
 
     /// <param name="held">The files that the program held before it restarted.</param>
-    public ClipboardFileSync(AppConfig config, TransferNode node, StagingManager staging, IFileClipboard board, IReadOnlyList<string>? held = null)
+    public ClipboardSync(AppConfig config, TransferNode node, StagingManager staging, IClipboard board, IReadOnlyList<string>? held = null)
     {
         (_config, _node, _staging, _board) = (config, node, staging, board);
         // They still count unless something else was copied during the restart.
@@ -61,16 +63,20 @@ internal sealed class ClipboardFileSync : IDisposable
         if (!_config.ClipboardSync) return;
         // The formats are read without opening the clipboard: Deskflow gives up if it finds the clipboard open.
         uint seq = _board.Sequence;
-        switch (_policy.OnChange(_board.State))
+        var state = _board.State;
+        // A password manager emptied the clipboard. On Linux that looks the same as Deskflow doing it.
+        if (_sentSecret && state is { Ours: false, Files: false, Content: false }) { StartLocalCopy(); ClearPeer(); }
+        switch (_policy.OnChange(state))
         {
             case ClipboardAction.Restore:
-                var held = _policy.Held!;
+                var (held, content) = (_policy.Held, _policy.HeldContent);
                 await Task.Delay(30); // let Deskflow finish
-                if (ReferenceEquals(held, _policy.Held)) await _board.WriteFilesAsync(held, seq);
+                if (!ReferenceEquals(held, _policy.Held) || !ReferenceEquals(content, _policy.HeldContent)) return;
+                if (held is not null) await _board.WriteFilesAsync(held, seq);
+                else await _board.WriteContentAsync(content!, seq);
                 break;
             case ClipboardAction.LocalOther:
-                StartLocalCopy();
-                ClearPeer();
+                await ShareContentAsync(StartLocalCopy(), state.Content);
                 break;
             case ClipboardAction.LocalFiles:
                 int copy = StartLocalCopy();
@@ -94,10 +100,50 @@ internal sealed class ClipboardFileSync : IDisposable
         return ++_localCopies;
     }
 
+    /// <summary>
+    /// Text, HTML or a picture was copied here. Failures stay silent: people copy text all the time, and a message
+    /// for each copy while the other computer sleeps would be worse than the missing paste.
+    /// </summary>
+    private async Task ShareContentAsync(int copy, bool any)
+    {
+        if (!any || !_node.Online) { ClearPeer(); return; }
+        await Task.Delay(50); // other clipboard tools read first, and some programs copy in several steps
+        if (copy != _localCopies) return;
+        ClipContent? c;
+        try { c = await _board.ReadContentAsync(); }
+        catch (TransferException) when (copy == _localCopies) { ClearPeer(); throw; }
+        if (copy != _localCopies) return;
+        if (c is not { Empty: false }) { ClearPeer(); return; }
+        // Clipboard managers put a copy back as their own. With one on each computer it would go back and forth without end.
+        if (_shared is { } s && Environment.TickCount64 - s.Since < 2000 && s.Content.SameAs(c)) return;
+        var cts = _sending = new CancellationTokenSource();
+        (_peerHolds, _sentSecret, _shared) = (true, c.Secret, null);
+        bool sent = false;
+        try { sent = await Task.Run(() => _node.SendContentAsync(c, cts.Token), cts.Token); }
+        finally
+        {
+            if (copy == _localCopies)
+                if (sent) _shared = (c, Environment.TickCount64);
+                else ClearPeer();
+        }
+    }
+
+    /// <summary>Text, HTML or a picture arrived. A copy made here meanwhile is newer and wins.</summary>
+    public void OnContent(ClipContent c, int copiesAtStart)
+    {
+        if (copiesAtStart != _localCopies || !_config.ClipboardSync) return;
+        _policy.Hold(c);
+        (_peerHolds, _sentSecret, _shared, Pending) = (true, false, (c, Environment.TickCount64), null);
+        _ = GuardAsync(() => _board.WriteContentAsync(c));
+    }
+
+    /// <summary>Fly has to stay open for the copy to be pasted.</summary>
+    public bool LosesCopyOnExit => _board.TakesOverCopies && _policy.HeldContent is not null && _board.State.Ours;
+
     private void ClearPeer()
     {
         if (!_peerHolds) return;
-        _peerHolds = false;
+        (_peerHolds, _sentSecret, _shared) = (false, false, null);
         _ = GuardAsync(_node.ClearPeerClipboardAsync);
     }
 
@@ -130,7 +176,7 @@ internal sealed class ClipboardFileSync : IDisposable
 
     private async Task SendAsync(SendBatch batch, CancellationToken ct)
     {
-        _peerHolds = true;
+        (_peerHolds, _sentSecret, _shared) = (true, false, null);
         await Task.Run(() => _node.SendAsync(batch, ct), ct);
     }
 
@@ -143,8 +189,7 @@ internal sealed class ClipboardFileSync : IDisposable
             if (!newer)
             {
                 _policy.Hold(b.Paths);
-                _peerHolds = true;
-                Pending = null;
+                (_peerHolds, _sentSecret, _shared, Pending) = (true, false, null, null);
                 newer = !await _board.WriteFilesAsync(b.Paths);
             }
             Arrived?.Invoke(b, !newer);
@@ -155,7 +200,12 @@ internal sealed class ClipboardFileSync : IDisposable
     public IReadOnlyList<string>? Held => _policy.Held;
     public int LocalCopies => Volatile.Read(ref _localCopies);
 
-    public void OnCleared() { _policy.Drop(); _peerHolds = false; }
+    public void OnCleared()
+    {
+        if (_policy.HeldContent is { Secret: true }) _ = GuardAsync(_board.ClearOwnAsync);
+        _policy.Drop();
+        (_peerHolds, _shared) = (false, null);
+    }
 
     public void Dispose()
     {

@@ -5,15 +5,15 @@ using System.Text;
 namespace Fly;
 
 /// <summary>
-/// Copied files on the Linux clipboard, over X11. On Wayland the desktop keeps the X11 and the Wayland clipboard in step.
+/// The Linux clipboard, over X11. On Wayland the desktop keeps the X11 and the Wayland clipboard in step.
 ///
-/// It has its own X connection and thread, because other programs ask for the files whenever they like.
+/// It has its own X connection and thread, because other programs ask for the copy whenever they like.
 ///
 /// Deskflow owns the clipboard of the computer that isn't in use. Taking it back there would make Deskflow empty the
 /// clipboard on the computer in use, whose Fly would take that back, and so on without end. So Fly leaves the clipboard
 /// alone until the pointer is here. Deskflow shows that itself: its window is visible while the pointer is elsewhere.
 /// </summary>
-internal sealed unsafe partial class X11Clipboard : IFileClipboard
+internal sealed unsafe partial class X11Clipboard : IClipboard
 {
     /// <summary>What Deskflow offers, always after TARGETS, MULTIPLE and TIMESTAMP in this order.</summary>
     private static readonly HashSet<string> DeskflowFormats =
@@ -21,25 +21,25 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
         "text/html", "application/x-moz-nativehtml", "image/bmp", "text/plain;charset=UTF-8", "text/plain;charset=utf-8", "UTF8_STRING",
         "text/plain;charset=ISO-10646-UCS-2", "text/unicode", "text/plain", "STRING",
     ];
-    private static readonly ClipboardState Mine = new(true, true, true, false), Empty = new(false, true, false, false), Leave = new(false, true, false, true);
+    private static readonly ClipboardState Empty = new(false, true, false, false), Leave = new(false, true, false, true);
 
     private sealed class Request { public required TaskCompletionSource<byte[]?> Answer; public long Until; public MemoryStream? Parts; }
 
     private readonly IntPtr _x;
-    private readonly nint _window, _clipboard, _targets, _timestamp, _incr, _uriList, _gnomeFiles, _kdeCut, _origin, _clock;
+    private readonly nint _window, _clipboard, _targets, _timestamp, _incr, _uriList, _gnomeFiles, _kdeCut, _origin, _clock, _html, _png, _secret;
     private readonly int _fixesEvent;
     private readonly int[] _wake = new int[2];
     private readonly Thread _thread;
     private readonly SynchronizationContext _ui;
     private readonly ConcurrentQueue<Action> _work = new();
     private readonly Dictionary<nint, Request> _requests = [];
-    private readonly Dictionary<nint, byte[]> _offered = [];
+    private Dictionary<nint, byte[]> _offered = [];
     private readonly ManualResetEventSlim _started = new();
     private volatile bool _stop;
     private int _sequence, _nextProperty;
     private nint _ownedSince, _deskflow; // Deskflow's window while it owns the clipboard
     private bool _away;
-    private IReadOnlyList<string>? _later; // files to take over once the pointer is here
+    private Dictionary<nint, byte[]>? _later; // what to offer once the pointer is here
     private HashSet<string> _formats = [];
 
     public event Action? Changed;
@@ -48,7 +48,8 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
     public bool TakesOverCopies => true;
 
     /// <param name="display">Another X server, for tests.</param>
-    public X11Clipboard(string? display = null)
+    /// <param name="mark">The format that tells Fly its own offers, for tests.</param>
+    public X11Clipboard(string? display = null, string mark = "Fly.Origin")
     {
         _ui = SynchronizationContext.Current ?? new SynchronizationContext();
         X.KeepErrorsHarmless();
@@ -58,7 +59,8 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
         _window = X.XCreateSimpleWindow(_x, X.XDefaultRootWindow(_x), -10, -10, 1, 1, 0, 0, 0);
         X.XSelectInput(_x, _window, X.PropertyChangeMask);
         (_clipboard, _targets, _timestamp, _incr) = (Atom("CLIPBOARD"), Atom("TARGETS"), Atom("TIMESTAMP"), Atom("INCR"));
-        (_uriList, _gnomeFiles, _kdeCut, _origin, _clock) = (Atom("text/uri-list"), Atom("x-special/gnome-copied-files"), Atom("application/x-kde-cutselection"), Atom("Fly.Origin"), Atom("FLY_CLOCK"));
+        (_uriList, _gnomeFiles, _kdeCut, _origin, _clock) = (Atom("text/uri-list"), Atom("x-special/gnome-copied-files"), Atom("application/x-kde-cutselection"), Atom(mark), Atom("FLY_CLOCK"));
+        (_html, _png, _secret) = (Atom("text/html"), Atom("image/png"), Atom("x-kde-passwordManagerHint"));
         if (X.XFixesQueryExtension(_x, out _fixesEvent, out _) == 0) throw new InvalidOperationException("This X server can't report clipboard changes.");
         X.XFixesSelectSelectionInput(_x, _window, _clipboard, 7);
         if (X.pipe(_wake) != 0) throw new InvalidOperationException("No pipe.");
@@ -96,7 +98,9 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
             X.XFlush(_x);
             if (!_work.IsEmpty) continue;
             polled[0].Got = polled[1].Got = 0;
-            X.poll(polled, 2, _requests.Count > 0 ? 200 : -1);
+            // The X library sometimes holds back an event that it has already read, until the next question to the
+            // server. Without the question here, copied files could stay away until something else happened.
+            if (X.poll(polled, 2, _requests.Count > 0 ? 200 : 500) == 0) X.XGetSelectionOwner(_x, _clipboard);
             if (polled[1].Got != 0) X.read(_wake[0], drain, 64);
         }
         foreach (var p in _requests.Keys.ToArray()) Finish(p, null);
@@ -122,7 +126,7 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
     {
         int now = Interlocked.Increment(ref _sequence);
         (_deskflow, _away, _later) = (0, false, null);
-        if (owner == _window) Publish(now, Mine, first);
+        if (owner == _window) Publish(now, new(true, true, _offered.ContainsKey(_uriList), !_offered.ContainsKey(_uriList)), first);
         else if (owner == 0) Publish(now, Empty, first);
         else Ask(_targets, 1000).ContinueWith(t => Run(() =>
         {
@@ -147,8 +151,8 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
         if (_away == away) return;
         _away = away;
         if (away) return;
-        if (_later is { } files) { _later = null; Own(files); }
-        else if (_formats.Count == 3) Publish(Interlocked.Increment(ref _sequence), Empty, false); // now the files can go back
+        if (_later is { } offer) { _later = null; Own(offer); }
+        else if (_formats.Count == 3) Publish(Interlocked.Increment(ref _sequence), Empty, false); // now the held copy can go back
     }
 
     private void Publish(int sequence, ClipboardState s, bool first)
@@ -217,21 +221,50 @@ internal sealed unsafe partial class X11Clipboard : IFileClipboard
 
     // ---- writing ----
 
-    public Task<bool> WriteFilesAsync(IReadOnlyList<string> files, uint? onlyIfSequence = null) => Run(() =>
-    {
-        if (onlyIfSequence is { } s && s != Sequence) return false;
-        if (_away) { _later = files; return true; }
-        return Own(files);
-    });
-
-    private bool Own(IReadOnlyList<string> files)
+    public Task<bool> WriteFilesAsync(IReadOnlyList<string> files, uint? onlyIfSequence = null)
     {
         var uris = files.Select(FileUris.Make).ToList();
-        _offered.Clear();
-        _offered[_uriList] = Encoding.ASCII.GetBytes(string.Concat(uris.Select(u => u + "\r\n")));
-        _offered[_gnomeFiles] = Encoding.ASCII.GetBytes("copy\n" + string.Join('\n', uris));
-        _offered[_kdeCut] = "0"u8.ToArray();
-        _offered[_origin] = "1"u8.ToArray();
+        return Run(() => Offer(onlyIfSequence, new()
+        {
+            [_uriList] = Encoding.ASCII.GetBytes(string.Concat(uris.Select(u => u + "\r\n"))),
+            [_gnomeFiles] = Encoding.ASCII.GetBytes("copy\n" + string.Join('\n', uris)),
+            [_kdeCut] = "0"u8.ToArray(),
+        }));
+    }
+
+    public Task<bool> WriteContentAsync(ClipContent c, uint? onlyIfSequence = null) => Run(() =>
+    {
+        var offer = new Dictionary<nint, byte[]>();
+        if (c.UnixText is { } t)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(t);
+            foreach (var name in new[] { "UTF8_STRING", "text/plain;charset=utf-8", "text/plain" }) offer[Atom(name)] = utf8;
+            if (t.All(ch => ch < 256)) offer[Atom("STRING")] = Encoding.Latin1.GetBytes(t); // by definition it can't carry more
+        }
+        if (c.Html is not null) offer[_html] = Encoding.UTF8.GetBytes(c.Html);
+        if (c.Png is not null) offer[_png] = c.Png;
+        if (c.Secret) offer[_secret] = "secret"u8.ToArray();
+        return Offer(onlyIfSequence, offer);
+    });
+
+    public Task ClearOwnAsync() => Run(() =>
+    {
+        _later = null;
+        if (X.XGetSelectionOwner(_x, _clipboard) == _window) X.XSetSelectionOwner(_x, _clipboard, 0, _ownedSince);
+        return true;
+    });
+
+    private bool Offer(uint? onlyIfSequence, Dictionary<nint, byte[]> offer)
+    {
+        offer[_origin] = "1"u8.ToArray();
+        if (onlyIfSequence is { } s && s != Sequence) return false;
+        if (_away) { _later = offer; return true; }
+        return Own(offer);
+    }
+
+    private bool Own(Dictionary<nint, byte[]> offer)
+    {
+        _offered = offer;
         _ownedSince = ServerTime();
         X.XSetSelectionOwner(_x, _clipboard, _window, _ownedSince);
         return X.XGetSelectionOwner(_x, _clipboard) == _window;
@@ -295,6 +328,31 @@ internal sealed partial class X11Clipboard
             return g.StartsWith("cut") ? null : FileUris.Parse(g[(g.IndexOf('\n') + 1)..]);
         if (formats.Contains("application/x-kde-cutselection") && await Text(_kdeCut) == "1") return null;
         return await Text(_uriList) is { } u ? FileUris.Parse(u) : null;
+    }
+
+    public async Task<ClipContent?> ReadContentAsync()
+    {
+        if (State.Ours) return null;
+        var formats = await Run(() => _formats);
+        async Task<byte[]?> Get(params string[] names) =>
+            names.FirstOrDefault(formats.Contains) is { } n && await await Run(() => Ask(Atom(n), 3000)) is { Length: > 0 } b ? b : null;
+        var text = await Get("text/plain;charset=utf-8", "text/plain;charset=UTF-8", "UTF8_STRING", "text/plain", "STRING") is { } t ? Decode(t).TrimEnd('\0') : null;
+        var html = await Get("text/html") is { } h ? Decode(h).TrimEnd('\0') : null;
+        // Office programs offer a picture of the text next to it. Nobody pastes that.
+        var png = string.IsNullOrEmpty(text) ? await Get("image/png") : null;
+        if (png is not null && !ClipContent.IsPng(png)) png = null;
+        bool secret = await Get("x-kde-passwordManagerHint") is { } s && Decode(s).StartsWith("secret");
+        var c = new ClipContent(text, html, png, secret, true);
+        return c.Empty ? null : c;
+    }
+
+    /// <summary>UTF-8 nearly always. Some programs still offer HTML as UTF-16, or old text as Latin-1.</summary>
+    internal static string Decode(byte[] b)
+    {
+        if (b is [0xFF, 0xFE, ..]) return Encoding.Unicode.GetString(b, 2, b.Length - 2);
+        if (b is [0xFE, 0xFF, ..]) return Encoding.BigEndianUnicode.GetString(b, 2, b.Length - 2);
+        try { return new UTF8Encoding(false, true).GetString(b).TrimStart('\uFEFF'); }
+        catch (DecoderFallbackException) { return Encoding.Latin1.GetString(b); }
     }
 }
 

@@ -41,7 +41,7 @@ internal sealed class AppCore : IHost, IDisposable
     private readonly IShell _shell;
     private readonly Store _store;
     private readonly TransferNode _node;
-    private readonly ClipboardFileSync _clip;
+    private readonly ClipboardSync _clip;
     private readonly CancellationTokenSource _stop = new();
     private readonly string _profile;
     private readonly Uri? _testFeed;
@@ -51,7 +51,7 @@ internal sealed class AppCore : IHost, IDisposable
     private volatile bool _panelOpen; // read by network threads
     private int _copiesAtReceive;
 
-    public AppCore(IShell shell, string profile, IKeyStore keys, IFileClipboard clipboard, Uri? testFeed)
+    public AppCore(IShell shell, string profile, IKeyStore keys, IClipboard clipboard, Uri? testFeed)
     {
         (_shell, _profile, _testFeed) = (shell, profile, testFeed);
         var suffix = profile == "default" ? "" : "-" + profile;
@@ -64,8 +64,8 @@ internal sealed class AppCore : IHost, IDisposable
         _node = new TransferNode(Config, _store, keys, Environment.MachineName + suffix, staging.Root);
         Model = new MainViewModel(Config, this, _node.Me.Name);
 
-        _clip = new ClipboardFileSync(Config, _node, staging, clipboard, _store.TakeHeld());
-        _clip.Failed += m => _shell.Notify("Couldn't share the copied files", m, OpenPanel);
+        _clip = new ClipboardSync(Config, _node, staging, clipboard, _store.TakeHeld());
+        _clip.Failed += m => _shell.Notify("Couldn't share what you copied", m, OpenPanel);
         _clip.PendingChanged += () => Model.SetPending(_clip.Pending);
         _clip.AskToSend += b => _shell.Notify($"Send {Format.Bytes(b.Offer.TotalBytes)} to {_node.Peer?.MachineName}?", $"You copied {b.Title}. Click to send it.", _clip.SendPending);
         _clip.Arrived += OnClipboardArrived;
@@ -78,9 +78,11 @@ internal sealed class AppCore : IHost, IDisposable
         _node.Received += b => Post(() => OnReceived(b));
         _node.ReceiveFailed += (t, m) => Post(() => _shell.Notify($"Couldn't receive {t}", m, OpenPanel));
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
+        _node.CopyStamp = () => _clip.LocalCopies;
+        _node.ContentReceived += (c, stamp) => Post(() => _clip.OnContent(c, stamp));
         if (AppUpdate.Create(profile, testFeed) is { } updater)
             _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null,
-                () => _shell.PanelVisible, StartAgain, testFeed is not null, _shell.Idle);
+                () => _shell.PanelVisible || _clip.LosesCopyOnExit, StartAgain, testFeed is not null, _shell.Idle);
     }
 
     public static string SettingsFolder(string profile) =>

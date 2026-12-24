@@ -2,7 +2,7 @@
 # The Linux half of the Windows-with-Linux test: tests/linux-peer.sh PROGRAM. Start it, then on Windows run
 #   FLY_LINUX_PEER=<address of the Linux computer>:41603 dotnet test --filter Category=Linux
 # It runs the real program on a virtual screen with a home folder of its own and plays the user: confirms the code,
-# pastes what arrived, and copies a folder back. Needs Xvfb, openbox, xdotool, xclip and dbus.
+# pastes what arrived, and copies a folder and a text back. Needs Xvfb, openbox, xdotool, xclip and dbus.
 set -u
 W=$(mktemp -d); pids=(); mkdir -p $W/.config/Fly $W/run; chmod 700 $W/run
 trap 'kill "${pids[@]}" 2>/dev/null; sleep .3; rm -rf "$W"' EXIT
@@ -32,6 +32,9 @@ echo "files, notification and paste are right on Linux"
 mkdir -p "$W/my docs"; cd "$W/my docs"; echo x > "12:30 notes.txt"; echo x > NUL; echo x > A.txt; printf lower > a.txt
 printf 'copy\nfile://%s/my%%20docs' "$W" | xclip -selection clipboard -i -t x-special/gnome-copied-files
 wait_for "Fly took the copy over" 'xclip -selection clipboard -o -t Fly.Origin'
+wait_for "text from Windows" '[ "$(xclip -selection clipboard -o -t UTF8_STRING)" = "$(printf "ünï 文件\nfrom Windows")" ]'
+[ "$(xclip -selection clipboard -o -t text/html)" = "<b>ünï</b>" ] || fail "HTML"
+printf 'from Linux\n文件' | xclip -selection clipboard -i -t UTF8_STRING; echo "text is right on Linux"
 sleep 3
 cpu() { awk '{print $14+$15}' /proc/$(pgrep -fx "$1")/stat; }
 c=$(cpu "$1"); sleep 10; echo "idle: $(( ($(cpu "$1") - c) * 10 )) ms of CPU in 10 s, $(( $(ps -o rss= -p $(pgrep -fx "$1")) / 1024 )) MB"

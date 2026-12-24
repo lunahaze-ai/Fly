@@ -16,6 +16,7 @@ internal sealed class AppUpdate : IDisposable
     private bool _working, _ready, _now, _cleaned;
 
     /// <param name="busy">A transfer or a question is open: never restart then.</param>
+    /// <param name="visible">A restart would be noticed: only when the user asks for it.</param>
     /// <param name="restart">Starts the new version and closes this one. True: the user asked for it.</param>
     public AppUpdate(Updater updater, MainViewModel model, Func<bool> busy, Func<bool> visible, Action<bool> restart, bool test, Func<TimeSpan>? idle = null)
     {

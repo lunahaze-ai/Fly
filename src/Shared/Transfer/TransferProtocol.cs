@@ -23,7 +23,10 @@ internal sealed record Offer(BatchKind Kind, List<OfferItem> Items)
 internal sealed record OfferReply(string? Refused, long[] Offsets);
 internal sealed record BatchResult(string? Error, bool Retry);
 
-[JsonSerializable(typeof(Offer)), JsonSerializable(typeof(OfferReply)), JsonSerializable(typeof(BatchResult))]
+/// <summary>Comes before the bytes of copied text, HTML and a picture, in this order. The numbers are their lengths.</summary>
+internal sealed record ContentHead(int Text, int Html, int Png, bool Secret, bool Unix);
+
+[JsonSerializable(typeof(ContentHead)), JsonSerializable(typeof(Offer)), JsonSerializable(typeof(OfferReply)), JsonSerializable(typeof(BatchResult))]
 internal sealed partial class WireJson : JsonSerializerContext;
 
 /// <summary>

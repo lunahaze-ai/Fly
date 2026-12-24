@@ -35,6 +35,19 @@ public class ClipboardPolicyTests
         Assert.Equal(ClipboardAction.LocalFiles, p.OnChange(LocalFiles));
     }
 
+    [Fact] public void ReceivedTextIsHeldLikeFiles()
+    {
+        var p = Holding();
+        var c = new ClipContent("t", null, null);
+        p.Hold(c);
+        Assert.Null(p.Held);
+        Assert.Equal(ClipboardAction.None, p.OnChange(DeskflowText));
+        Assert.Equal(ClipboardAction.Restore, p.OnChange(DeskflowEmpty));
+        Assert.Same(c, p.HeldContent);
+        Assert.Equal(ClipboardAction.LocalOther, p.OnChange(LocalText));
+        Assert.Null(p.HeldContent);
+    }
+
     [Fact] public async Task ClearReachesThePeer()
     {
         using var p = await new Pair().Connect();
@@ -42,6 +55,90 @@ public class ClipboardPolicyTests
         p.B.ClipboardCleared += () => got.TrySetResult();
         await p.A.ClearPeerClipboardAsync();
         await got.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+}
+
+public class ContentPolicyTests
+{
+    /// <summary>The first bytes of a PNG file, which say its size. The rest is noise.</summary>
+    private static byte[] Png(int length, int width = 100, int height = 100)
+    {
+        var b = new byte[length];
+        new Random(1).NextBytes(b);
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(b, 0);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(b.AsSpan(16), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(b.AsSpan(20), height);
+        return b;
+    }
+
+    [Fact] public async Task ContentArrivesExactly()
+    {
+        using var p = await new Pair().Connect();
+        var got = new System.Collections.Concurrent.BlockingCollection<(ClipContent C, int Stamp)>();
+        p.B.CopyStamp = () => 7;
+        p.B.ContentReceived += (c, s) => got.Add((c, s));
+        ClipContent[] all =
+        [
+            new("ünï 文件 🎉\r\nline", "<b>ü</b>", null, true),
+            new(null, "<img src=x>", Png(5_000_000), false, true),
+            new(new string('x', ClipContent.Limit), null, null),
+        ];
+        foreach (var c in all)
+        {
+            Assert.True(await p.A.SendContentAsync(c, default));
+            Assert.True(got.TryTake(out var r, 5000));
+            Assert.Equal((c.Text, c.Html, c.Secret, c.Unix, 7), (r.C.Text, r.C.Html, r.C.Secret, r.C.Unix, r.Stamp));
+            Assert.Equal(c.Png, r.C.Png);
+        }
+        await Assert.ThrowsAsync<TransferException>(() => p.A.SendContentAsync(new(new string('x', ClipContent.Limit + 1), null, null), default));
+    }
+
+    [Fact] public async Task OnlyTheLatestOfManyQuickCopiesCounts()
+    {
+        using var p = await new Pair().Connect();
+        var got = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        p.B.ContentReceived += (c, _) => got.Enqueue(c.Text!);
+        for (int round = 0; round < 5; round++)
+        {
+            CancellationTokenSource? last = null;
+            for (int i = 0; i < 20; i++)
+            {
+                last?.Cancel();
+                last = new();
+                var send = p.A.SendContentAsync(new($"{round} {i}", null, null), last.Token);
+                if (i == 19) Assert.True(await send); else _ = send.ContinueWith(t => t.Exception, TaskScheduler.Default);
+                if (i % 5 == 0) await Task.Delay(3);
+            }
+            Assert.Equal($"{round} 19", got.Last());
+        }
+    }
+
+    [Fact] public async Task FailsSilentlyWhenThePeerIsGone()
+    {
+        using var p = await new Pair().Connect();
+        p.B.Dispose();
+        Assert.False(await p.A.SendContentAsync(new("x", null, null), default));
+    }
+
+    [Fact] public void RefusesBadContent()
+    {
+        void Bad(ContentHead h, byte[] b) => Assert.Throws<ProtocolException>(() => ClipContent.Unpack(h, b));
+        Bad(new(0, 0, 0, false, false), []);
+        Bad(new(5, 0, 0, false, false), new byte[4]);
+        Bad(new(-1, 5, 0, false, false), new byte[4]);
+        Bad(new(int.MaxValue, int.MaxValue, 6, false, false), new byte[4]);
+        Bad(new(0, 0, 40, false, false), new byte[40]);
+        Bad(new(0, 0, 40, false, false), Png(40, 60000, 60000)); // would need 14 GB
+        Assert.NotNull(ClipContent.Unpack(new(0, 0, 40, false, false), Png(40)).Png);
+    }
+
+    [Fact] public void LineEndsFitTheSystem()
+    {
+        Assert.Equal("a\r\nb\r\n", new ClipContent("a\nb\r\n", null, null, Unix: true).WindowsText);
+        Assert.Equal("a\nb\r\n", new ClipContent("a\nb\r\n", null, null).WindowsText); // from Windows: as it was
+        Assert.Equal("a\nb\n", new ClipContent("a\nb\r\n", null, null).UnixText);
+        Assert.True(new ClipContent("a\r\nb", null, null).SameAs(new("a\nb", "<p>", null)));
+        Assert.False(new ClipContent("a", null, null).SameAs(new(null, "a", null)));
     }
 }
 

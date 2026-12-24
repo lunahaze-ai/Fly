@@ -15,6 +15,8 @@ public class LinuxPeerTests
         using var p = new Pair();
         var got = new System.Collections.Concurrent.ConcurrentQueue<ReceivedBatch>();
         p.A.Received += got.Enqueue;
+        var texts = new System.Collections.Concurrent.ConcurrentQueue<ClipContent>();
+        p.A.ContentReceived += (c, _) => texts.Enqueue(c);
         await p.A.PairAsync(IPEndPoint.Parse(peer), default);
         await Task.Delay(2000); // until the panel there is closed: while it is open, Fly shows no notification
 
@@ -29,5 +31,13 @@ public class LinuxPeerTests
         var folder = b.Paths.Single();
         Assert.Equal(["12_30 notes.txt", "A.txt", "_NUL", "a (1).txt"], Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
         Assert.Equal("lower", File.ReadAllText(Path.Combine(folder, "a (1).txt")));
+
+        // Text both ways. Versions before 0.5 only learn that their files are out of date.
+        bool old = Environment.GetEnvironmentVariable("FLY_LINUX_OLD") is not null;
+        Assert.Equal(!old, await p.A.SendContentAsync(new("ünï 文件\r\nfrom Windows", "<b>ünï</b>", null), default));
+        if (old) return;
+        for (int i = 0; i < 500 && texts.IsEmpty; i++) await Task.Delay(20);
+        Assert.True(texts.TryDequeue(out var t), "no text came back from Linux");
+        Assert.Equal("from Linux\r\n文件", t.WindowsText);
     }
 }

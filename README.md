@@ -1,6 +1,6 @@
 # Fly
 
-Copy files on one computer (Ctrl+C), paste them on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. Made to run next to Deskflow.
+Copy files, text or a picture on one computer (Ctrl+C), paste on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. Works next to Deskflow, which shares the mouse and keyboard.
 
 ## Set up
 
@@ -15,7 +15,8 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 
 ## Use
 
-- **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Cut (Ctrl+X) is never sent.
+- **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Files you cut (Ctrl+X) are never sent.
+- **Text and pictures:** text, HTML and pictures up to 15 MB are sent as soon as you copy them. Both computers need version 0.5 or later. Copy while the other computer is in reach; an earlier copy isn't sent later. To stop sharing, turn off **Share the clipboard**.
 - **Send:** choose files with **Send files**. On Windows you can also drag them to the thin line at the screen edge or onto the panel. Existing files are never overwritten.
 - **After an interruption:** click the notification, or send the same files again. The transfer continues where it stopped.
 - **Tray icon:** the same as the app icon. A line at its lower edge shows a transfer; point at it to see whether you are connected. Click it to open the panel; click anywhere else to close it. In GNOME, a click opens a menu with **Open Fly**.
@@ -34,7 +35,9 @@ Fly stays quiet: small copies arrive without any message, and notifications make
 
 ## How it works with Deskflow
 
-Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts the files back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
+Fly shares the whole clipboard, so Deskflow no longer has to. You can turn off clipboard sharing in Deskflow's server settings. Leaving it on works too:
+
+Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts them back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
 
 ## Linux
 
@@ -48,6 +51,7 @@ Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the
 
 - An unpaired computer accepts pairing requests only while its panel is open, and a paired one accepts none.
 - Pairing uses an ECDH key exchange with a commitment; the six digits prove that nobody is in between.
+- Copied text and pictures are kept in memory only, never on disk. That includes passwords: Fly sends them like other text. If the password manager marks them, clipboard histories on the other computer are asked not to keep them, and they are removed there when the password manager clears them here.
 - Every connection gets fresh AES-256-GCM keys. File names are encrypted too, and each file is checked with SHA-256 before it appears.
 - Pairing keys are stored in Windows Credential Manager. On Linux they are in `~/.config/Fly/keys`, readable only by you, like SSH keys.
 - Updates come only from this repository over HTTPS and must match the SHA-256 that GitHub lists. They are not signed separately, so whoever can publish releases here can update every copy of Fly.

@@ -57,6 +57,10 @@ internal sealed class TransferNode : IDisposable
     public event Action<ReceivedBatch>? Received;
     public event Action<string, string>? ReceiveFailed;
     public event Action? ClipboardCleared;
+    /// <summary>Copied text, HTML or a picture, and the <see cref="CopyStamp"/> from when it began to arrive.</summary>
+    public event Action<ClipContent, int>? ContentReceived;
+    /// <summary>Counts the copies made here. Called on background threads.</summary>
+    public Func<int>? CopyStamp { get; set; }
 
     public void Start()
     {
@@ -199,6 +203,9 @@ internal sealed class TransferNode : IDisposable
                     ClipboardCleared?.Invoke();
                     await ch.SendAsync(Msg.Pong, default, t.Token);
                     break;
+                case Msg.Content:
+                    await ReceiveContentAsync(ch, JsonSerializer.Deserialize(payload.Span, WireJson.Default.ContentHead) ?? throw new ProtocolException("Bad clipboard content."));
+                    break;
                 case Msg.Offer:
                     var offer = JsonSerializer.Deserialize(payload.Span, WireJson.Default.Offer) ?? throw new ProtocolException("Bad offer.");
                     await ReceiveAsync(ch, o.Peer, offer);
@@ -307,11 +314,67 @@ internal sealed class TransferNode : IDisposable
         await ch.ExpectAsync(Msg.Pong, t.Token);
     }
 
-    /// <summary>Tells the peer that the files it holds from us are no longer the latest copy.</summary>
+    /// <summary>Tells the peer that what it holds from us is no longer the latest copy.</summary>
     public async Task ClearPeerClipboardAsync()
     {
-        try { await NotifyAsync(Msg.ClipClear); }
+        var lane = _sendLanes[(int)BatchKind.Clipboard]; // in turn, so that it can't overtake or follow the wrong copy
+        try
+        {
+            await lane.WaitAsync(_stop.Token);
+            try { await NotifyAsync(Msg.ClipClear); }
+            finally { lane.Release(); }
+        }
         catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException) { }
+    }
+
+    // ---- copied text, HTML and pictures ----
+
+    /// <summary>False: it didn't arrive, because the peer is gone or runs a version before 0.5.</summary>
+    public async Task<bool> SendContentAsync(ClipContent content, CancellationToken ct)
+    {
+        var (head, body) = content.Pack();
+        if (body.Length > ClipContent.Limit) throw new TransferException($"It is too large to paste on the other computer ({Format.Bytes(body.Length)}). Save it as a file and copy that.");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+        var lane = _sendLanes[(int)BatchKind.Clipboard];
+        await lane.WaitAsync(linked.Token);
+        try
+        {
+            for (int attempt = 0; ; attempt++)
+                try
+                {
+                    using var ch = await OpenSessionAsync(linked.Token);
+                    using var t = Timeout(TimeSpan.FromSeconds(60), linked.Token);
+                    await ch.SendAsync(Msg.Content, JsonSerializer.SerializeToUtf8Bytes(head, WireJson.Default.ContentHead), t.Token);
+                    try { await ch.ExpectAsync(Msg.Pong, t.Token); }
+                    catch (EndOfStreamException) { return false; } // older versions hang up on what they don't know
+                    await ch.SendAsync(Msg.Data, body, t.Token);
+                    await ch.ExpectAsync(Msg.Pong, t.Token);
+                    return true;
+                }
+                catch (Exception) when (linked.IsCancellationRequested) { throw new OperationCanceledException(linked.Token); }
+                catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException)
+                {
+                    if (attempt == 2 || e is CryptographicException or TransferException { Retry: false }) return false;
+                    await Task.Delay(500 << attempt, linked.Token);
+                }
+        }
+        finally { lane.Release(); }
+    }
+
+    private async Task ReceiveContentAsync(SecureChannel ch, ContentHead head)
+    {
+        using var cts = Timeout(TimeSpan.FromSeconds(60), default);
+        lock (_lock) { _clipboardReceive?.Cancel(); _clipboardReceive = cts; } // only the latest copy counts
+        try
+        {
+            int stamp = CopyStamp?.Invoke() ?? 0;
+            await ch.SendAsync(Msg.Pong, default, cts.Token);
+            var content = ClipContent.Unpack(head, (await ch.ExpectAsync(Msg.Data, cts.Token)).Span);
+            lock (_lock) cts.Token.ThrowIfCancellationRequested();
+            ContentReceived?.Invoke(content, stamp);
+            await ch.SendAsync(Msg.Pong, default, cts.Token);
+        }
+        finally { lock (_lock) if (_clipboardReceive == cts) _clipboardReceive = null; }
     }
 
     // ---- sending ----

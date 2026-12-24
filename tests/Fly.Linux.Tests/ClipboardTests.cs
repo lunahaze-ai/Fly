@@ -88,7 +88,17 @@ public class ClipboardTests
 
         /// <summary>The other computer's copy: its text, or nothing when it is something Deskflow can't carry.</summary>
         public void Take(string? content) => _work.Enqueue(() => { _content = content; X.XSetSelectionOwner(_x, _clipboard, _window, 0); });
-        public void PointerIsHere(bool here) => _work.Enqueue(() => { if (here) X.XUnmapWindow(_x, _window); else X.XMapRaised(_x, _window); });
+        public Task PointerIsHere(bool here)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _work.Enqueue(() =>
+            {
+                if (here) X.XUnmapWindow(_x, _window); else X.XMapRaised(_x, _window);
+                X.XGetSelectionOwner(_x, _clipboard); // waits for an answer, so the change has happened
+                done.SetResult();
+            });
+            return done.Task;
+        }
 
         private void Loop()
         {
@@ -111,7 +121,7 @@ public class ClipboardTests
                     *(int*)e = X.SelectionNotify; *(nint*)(e + 24) = _x; *(nint*)(e + 32) = requestor; *(nint*)(e + 40) = _clipboard; *(nint*)(e + 48) = format; *(nint*)(e + 56) = ok ? property : 0; *(nint*)(e + 64) = time;
                     X.XSendEvent(_x, requestor, 0, 0, e);
                 }
-                X.XFlush(_x);
+                X.XGetSelectionOwner(_x, _clipboard); // see X11Clipboard.Loop
                 Thread.Sleep(2);
             }
         }
@@ -123,17 +133,19 @@ public class ClipboardTests
     private sealed class Side : IDisposable
     {
         public readonly X11Clipboard Board;
-        public readonly ClipboardFileSync Sync;
+        public readonly ClipboardSync Sync;
         public readonly List<string> Errors = [];
-        public int Cleared, Arrived;
+        public int Cleared, Arrived, Contents;
 
         public Side(TransferNode node, string staging, string display)
         {
             var ui = SynchronizationContext.Current!;
             Board = new X11Clipboard(display);
-            Sync = new ClipboardFileSync(new AppConfig(), node, new StagingManager(staging), Board);
+            Sync = new ClipboardSync(new AppConfig(), node, new StagingManager(staging), Board);
             Sync.Failed += Errors.Add;
             node.Received += b => ui.Post(_ => { Arrived++; Sync.OnReceived(b, Sync.LocalCopies); }, null);
+            node.CopyStamp = () => Sync.LocalCopies;
+            node.ContentReceived += (c, s) => ui.Post(_ => { Contents++; Sync.OnContent(c, s); }, null);
             node.ClipboardCleared += () => ui.Post(_ => { Cleared++; Sync.OnCleared(); }, null);
         }
 
@@ -173,11 +185,11 @@ public class ClipboardTests
         Assert.Equal($"copy\n{Uri(got)}", await Paste(d, "x-special/gnome-copied-files"));
         Assert.Equal("", await Paste(d, "UTF8_STRING"));
 
-        // Text copied here: the other computer is told that its files are out of date.
-        bool cleared = false;
-        p.A.ClipboardCleared += () => cleared = true;
+        // Text copied here goes to the other computer. The copy itself is left alone.
+        string? text = null;
+        p.A.ContentReceived += (c, _) => text = c.Text;
         await Copy(d, "UTF8_STRING", "hello");
-        await Until(() => cleared, "the other side was told");
+        await Until(() => text == "hello", "text on the other side");
         Assert.Equal("hello", await Paste(d, "UTF8_STRING"));
 
         // Files copied in a file manager are sent, and Fly takes over the copy.
@@ -203,6 +215,58 @@ public class ClipboardTests
     });
 
     [Fact]
+    public void TextHtmlAndPicturesBetweenTwoComputers() => Ui.Run(async () =>
+    {
+        var (da, db) = (Displays[0], Displays[1]);
+        using var p = await new Pair().Connect();
+        await Until(() => p.B.Online, "B online");
+        using Side a = new(p.A, Path.Combine(p.Dir, "clip-a"), da), b = new(p.B, p.ClipB, db);
+        async Task Shows(string display, string format, string expected, string what)
+        {
+            for (int i = 0; i < 100; i++) { if (await Paste(display, format) == expected) return; await Task.Delay(30); }
+            Assert.Fail(what);
+        }
+
+        await Copy(da, "UTF8_STRING", "ünï 文件 🎉\nzwei");
+        await Shows(db, "UTF8_STRING", "ünï 文件 🎉\nzwei", "text on B");
+        var formats = (await Paste(db, "TARGETS")).Split('\n');
+        Assert.Contains("text/plain;charset=utf-8", formats); Assert.Contains("text/plain", formats);
+        Assert.DoesNotContain("STRING", formats); Assert.DoesNotContain("text/uri-list", formats);
+        Assert.False(b.Board.State.Files);
+        await Copy(db, "UTF8_STRING", "back"); // and in the other direction
+        await Shows(da, "UTF8_STRING", "back", "text on A");
+        await Shows(da, "STRING", "back", "text for old programs");
+        await Copy(da, "text/html", "<b>é</b>");
+        await Shows(db, "text/html", "<b>é</b>", "HTML on B");
+
+        // A clipboard manager puts the copy back as its own: that must not go round in circles.
+        int before = a.Contents + b.Contents;
+        await Copy(db, "text/html", "<b>é</b>");
+        await Task.Delay(500);
+        Assert.Equal(before, a.Contents + b.Contents);
+
+        // A picture larger than one part of a slow X transfer, byte by byte the same.
+        var png = new byte[6_000_000];
+        new Random(3).NextBytes(png);
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 1, 0 }.CopyTo(png, 0);
+        var f = Path.Combine(p.Dir, "p.png"); var g = Path.Combine(p.Dir, "q.png");
+        File.WriteAllBytes(f, png);
+        using (var c = Process.Start("xclip", ["-display", da, "-selection", "clipboard", "-i", "-t", "image/png", f])) await c.WaitForExitAsync();
+        await Until(() => b.Contents == 3 && b.Board.State.Ours, "picture on B");
+        using (var c = Process.Start("bash", ["-c", $"xclip -display {db} -selection clipboard -o -t image/png > {g}"])) await c.WaitForExitAsync();
+        Assert.Equal(png, File.ReadAllBytes(g));
+
+        // A password from A goes away on B too when A's clipboard is emptied.
+        using var from = new X11Clipboard(da, "Not.Fly"); // plays the password manager
+        await from.WriteContentAsync(new("hunter2", null, null, true));
+        await Shows(db, "UTF8_STRING", "hunter2", "password on B");
+        Assert.Equal("secret", await Paste(db, "x-kde-passwordManagerHint"));
+        await from.ClearOwnAsync();
+        await Shows(db, "UTF8_STRING", "", "password gone from B");
+        Assert.Empty(a.Errors); Assert.Empty(b.Errors);
+    });
+
+    [Fact]
     public void TwoLinuxComputersWithDeskflowDontFightOverTheClipboard() => Ui.Run(async () =>
     {
         using var p = await new Pair().Connect();
@@ -214,15 +278,20 @@ public class ClipboardTests
 
         async Task Settle(string when)
         {
-            await Task.Delay(400);
-            int before = Changes();
-            await Task.Delay(1000);
-            Assert.True(Changes() == before, $"{when}: the clipboards keep changing ({Changes() - before} times in a second)");
+            int start = Changes();
+            for (int i = 0; i < 5; i++)
+            {
+                int before = Changes();
+                await Task.Delay(1000);
+                if (Changes() == before) return;
+            }
+            Assert.Fail($"{when}: the clipboards keep changing ({Changes() - start} times in 5 seconds)");
         }
-        void GoTo(bool toB) { (toB ? da : db).PointerIsHere(false); (toB ? db : da).PointerIsHere(true); }
+        // Deskflow leaves one screen before it enters the other, so the pointer is never on both.
+        async Task GoTo(bool toB) { await (toB ? da : db).PointerIsHere(false); await (toB ? db : da).PointerIsHere(true); }
 
         // Deskflow owns A's clipboard at first, so that it notices the copy.
-        GoTo(false);
+        await GoTo(false);
         da.Take("old text");
         await Settle("start");
 
@@ -234,23 +303,23 @@ public class ClipboardTests
 
         for (int i = 0; i < 3; i++) // there and back again
         {
-            GoTo(true);
+            await GoTo(true);
             await Until(() => b.Board.State.Ours, $"files on B, round {i}");
             Assert.Equal(File.ReadAllBytes(f), File.ReadAllBytes(FileUris.Parse(await Paste(Displays[1], "text/uri-list")).Single()));
             await Settle($"on B, round {i}");
-            GoTo(false);
+            await GoTo(false);
             await Until(() => a.Board.State.Ours, $"files on A, round {i}");
             Assert.Equal([f], FileUris.Parse(await Paste(Displays[0], "text/uri-list")));
             await Settle($"on A, round {i}");
         }
 
         // Now a text on B. Deskflow brings it to A, and the old files stay away.
-        GoTo(true);
+        await GoTo(true);
         await Until(() => b.Board.State.Ours, "files on B again");
         await Copy(Displays[1], "UTF8_STRING", "newer text");
-        await Until(() => a.Cleared > 0, "A was told");
+        await Until(() => a.Contents > 0, "text sent to A");
         da.Take("newer text");
-        GoTo(false);
+        await GoTo(false);
         await Settle("text on A");
         Assert.Equal("newer text", await Paste(Displays[0], "UTF8_STRING"));
         Assert.Empty(a.Errors); Assert.Empty(b.Errors);

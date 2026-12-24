@@ -88,7 +88,7 @@ internal sealed partial class App : Application, IShell
         if (_core.Link != Link.Unpaired) { Item("Send files…", _core.PickFiles, _core.Link == Link.Connected); Item("Send folder…", _core.PickFolder, _core.Link == Link.Connected); }
         Item("Open received files", _core.OpenReceiveFolder);
         m.Add(new NativeMenuItemSeparator());
-        var share = new NativeMenuItem("Share copied files") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = _core.Config.ClipboardSync };
+        var share = new NativeMenuItem("Share the clipboard") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = _core.Config.ClipboardSync };
         share.Click += (_, _) => _core.Model.ClipboardSync = !_core.Model.ClipboardSync;
         m.Add(share);
         m.Add(new NativeMenuItemSeparator());
