@@ -1,7 +1,8 @@
 namespace Fly;
 
 /// <summary>Right and bottom are the first pixels outside.</summary>
-internal readonly record struct ScreenRect(int Left, int Top, int Right, int Bottom)
+/// <param name="Scale">The size of text and windows there, in percent of the pixels.</param>
+internal readonly record struct ScreenRect(int Left, int Top, int Right, int Bottom, int Scale = 100)
 {
     public bool Has(int x, int y) => x >= Left && x < Right && y >= Top && y < Bottom;
 }
@@ -13,6 +14,20 @@ internal sealed class ScreenMap(IReadOnlyList<ScreenRect> screens)
 
     public IReadOnlyList<ScreenRect> Screens => screens;
     public bool Same(IReadOnlyList<ScreenRect> other) => screens.SequenceEqual(other);
+
+    public int ScaleAt(int x, int y)
+    {
+        for (int i = 0; i < screens.Count; i++) if (screens[i].Has(x, y)) return screens[i].Scale;
+        return screens[0].Scale;
+    }
+
+    /// <summary>The middle of the screen at this place.</summary>
+    public (int X, int Y) Middle(int x, int y)
+    {
+        var (nx, ny) = Nearest(x, y);
+        var s = screens.First(s => s.Has(nx, ny));
+        return ((s.Left + s.Right) / 2, (s.Top + s.Bottom) / 2);
+    }
 
     public static Edge Opposite(Edge e) => e switch { Edge.Left => Edge.Right, Edge.Right => Edge.Left, Edge.Top => Edge.Bottom, _ => Edge.Top };
 
@@ -39,7 +54,31 @@ internal sealed class ScreenMap(IReadOnlyList<ScreenRect> screens)
             _ => ny >= line.Max(s => s.Bottom),
         };
         var (cx, cy) = Nearest(nx, ny);
-        return (cx, cy, outside ? Along(x, y, sideways) : null);
+        if (!outside) return (cx, cy, null);
+        double part = Part(x, y, nx - x, ny - y, way);
+        return (cx, cy, Along(x + (int)Math.Round((nx - x) * part), y + (int)Math.Round((ny - y) * part), sideways));
+    }
+
+    /// <summary>How much of a movement that crosses is used up at the first pixel outside: 0 to 1.</summary>
+    private double Part(int x, int y, int dx, int dy, Edge way)
+    {
+        bool sideways = way is Edge.Left or Edge.Right;
+        var line = screens.Where(s => sideways ? y >= s.Top && y < s.Bottom : x >= s.Left && x < s.Right);
+        double to = way switch
+        {
+            Edge.Left => line.Min(s => s.Left) - 1 - x,
+            Edge.Right => line.Max(s => s.Right) - x,
+            Edge.Top => line.Min(s => s.Top) - 1 - y,
+            _ => line.Max(s => s.Bottom) - y,
+        };
+        return Math.Clamp(to / (sideways ? dx : dy), 0, 1);
+    }
+
+    /// <summary>What is left of a movement that crosses, once it arrived on the other side.</summary>
+    public (int X, int Y) Rest(int x, int y, int dx, int dy, Edge way)
+    {
+        double left = 1 - Part(x, y, dx, dy, way);
+        return ((int)Math.Round(dx * left), (int)Math.Round(dy * left));
     }
 
     private int Along(int x, int y, bool sideways)

@@ -29,6 +29,22 @@ internal sealed unsafe class X11Input : LinuxInput
         if (_play == 0) throw new InvalidOperationException("Fly needs a desktop with X11 or XWayland.");
         X.OwnDisplays[_play] = true;
         _playRoot = X.XDefaultRootWindow(_play);
+        _scale = ReadScale(_play);
+    }
+
+    private readonly int _scale; // X11 has one for all screens
+
+    private static int ReadScale(IntPtr d)
+    {
+        foreach (var line in (Marshal.PtrToStringUTF8(XResourceManagerString(d)) ?? "").Split('\n'))
+            if (line.StartsWith("Xft.dpi:") && double.TryParse(line[8..], System.Globalization.CultureInfo.InvariantCulture, out double dpi) && dpi is >= 48 and <= 768) return (int)Math.Round(dpi * 100 / 96);
+        return 100;
+    }
+
+    public override void ShowArrival() => ShowRing(_display);
+    public override (bool Caps, bool Num)? Locks
+    {
+        get { lock (_playing) { if (_closed) return null; Pointer(_play, _playRoot, out uint mask); return ((mask & 2) != 0, (mask & 16) != 0); } }
     }
 
     // ---- asking and playing ----
@@ -40,16 +56,16 @@ internal sealed unsafe class X11Input : LinuxInput
             lock (_playing)
             {
                 if (_screens is not null && (_closed || Environment.TickCount64 < _screensUntil)) return _screens;
-                if (_closed) return new([new(0, 0, 1024, 768)]);
+                if (_closed) return new([new(0, 0, 1024, 768, _scale)]);
                 var list = new List<ScreenRect>();
                 var m = (byte*)XRRGetMonitors(_play, _playRoot, 1, out int n);
                 for (int i = 0; m != null && i < n; i++)
                 {
                     var at = (int*)(m + i * 56 + 20);
-                    list.Add(new(at[0], at[1], at[0] + at[2], at[1] + at[3]));
+                    list.Add(new(at[0], at[1], at[0] + at[2], at[1] + at[3], _scale));
                 }
                 if (m != null) XRRFreeMonitors(m);
-                if (list.Count == 0) list.Add(new(0, 0, 1024, 768));
+                if (list.Count == 0) list.Add(new(0, 0, 1024, 768, _scale));
                 _screensUntil = Environment.TickCount64 + 2000;
                 return _screens = _screens is { } old && old.Same(list) ? old : new ScreenMap([.. list]);
             }
@@ -155,6 +171,8 @@ internal sealed unsafe class X11Input : LinuxInput
         var black = stackalloc byte[16];
         _hidden = XCreatePixmapCursor(_g, bitmap, bitmap, black, black, 0, 0);
         X.XFlush(_x);
+        // The window in front must not see the shortcut: it could delete a word. With and without Caps Lock and Num Lock.
+        foreach (uint locks in new uint[] { 0, 2, 16, 18 }) XGrabKey(_g, 14 + 8, 4 | 8 | locks, _root, 1, 1, 1);
         X.XPending(_g);
         ready.Set();
 
@@ -279,6 +297,8 @@ internal sealed unsafe class X11Input : LinuxInput
     [DllImport(Xi)] private static extern int XISelectEvents(IntPtr d, nint window, EventMask* masks, int count);
     [DllImport(Xi)] private static extern IntPtr XIQueryDevice(IntPtr d, int device, out int count);
     [DllImport(Xi)] private static extern void XIFreeDeviceInfo(byte* i);
+    [DllImport(Lib)] private static extern nint XResourceManagerString(IntPtr d);
+    [DllImport(Lib)] private static extern int XGrabKey(IntPtr d, int key, uint modifiers, nint w, int ownerEvents, int pointerMode, int keyMode);
     [DllImport(Lib)] private static extern int XGetEventData(IntPtr d, byte* cookie);
     [DllImport(Lib)] private static extern void XFreeEventData(IntPtr d, byte* cookie);
     [DllImport(Lib)] private static extern int XQueryPointer(IntPtr d, nint w, out nint root, out nint child, out int x, out int y, out int winX, out int winY, out uint mask);

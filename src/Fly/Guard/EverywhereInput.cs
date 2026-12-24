@@ -82,6 +82,9 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     public bool Wheel(int amount, bool sideways) => Do(() => _inner.Wheel(amount, sideways));
     public bool Key(int code, bool down) => Do(() => _inner.Key(code, down));
     public bool IsDown(int k) => Run(() => { Attach(); return _inner.IsDown(k); });
+    public (bool Caps, bool Num)? Locks => Run(() => { Attach(); return _inner.Locks; });
+    public void KeepMenusShut() => Do(() => { _inner.KeepMenusShut(); return true; });
+    public void ShowArrival() => _inner.ShowArrival();
     public bool OnDesktop => Do(() => true);
     public bool SeesKeys => true;
     public event Action? Interrupted { add { } remove { } } // a change of desktop is nothing special here

@@ -82,6 +82,39 @@ public class GuardWindowsTests
         finally { CloseDesktop(a); CloseDesktop(b); }
     }
 
+    /// <summary>On a desktop of its own that nobody sees.</summary>
+    [Fact] public void RingShowsAndGoes()
+    {
+        var d = CreateDesktop("FlyRing" + Guid.NewGuid().ToString("N")[..8], 0, 0, 0, 0x10000000, 0);
+        Assert.NotEqual(0, d);
+        Exception? failed = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                Assert.True(SetThreadDesktop(d));
+                using var ring = new ArrivalRing();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                ring.ShowNow();
+                Assert.InRange(clock.ElapsedMilliseconds, 0, 60); // the input hook shares its thread
+                Assert.True(IsWindowVisible(ring.Handle));
+                while (clock.ElapsedMilliseconds < 1500 && IsWindowVisible(ring.Handle)) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
+                Assert.InRange(clock.ElapsedMilliseconds, 400, 900);
+                ring.ShowNow(); // and once more
+                Assert.True(IsWindowVisible(ring.Handle));
+            }
+            catch (Exception e) { failed = e; }
+        });
+        t.Start(); t.Join();
+        CloseDesktop(d);
+        Assert.Null(failed);
+        using var sheet = new System.Drawing.Bitmap(320, 100);
+        using var g = System.Drawing.Graphics.FromImage(sheet);
+        g.Clear(System.Drawing.Color.White); g.FillRectangle(System.Drawing.Brushes.Black, 160, 0, 160, 100);
+        foreach (int x in new[] { 10, 170 }) { using var one = ArrivalRing.Picture(96); using var two = ArrivalRing.Picture(144); g.DrawImage(one, x, 20, one.Width, one.Height); g.DrawImage(two, x + 60, 15, two.Width, two.Height); }
+        sheet.Save(Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName, "Ring.png"));
+    }
+
     [Fact] public void SettingsSayWhatIsMissing()
     {
         var p = new PeerRecord(Guid.NewGuid(), "LAPTOP-B", "", 0, default, default);
@@ -99,6 +132,8 @@ public class GuardWindowsTests
         Assert.Equal(1, GuardService.Run()); // only when Windows starts it
     }
 
+    [DllImport("user32")] private static extern bool SetThreadDesktop(IntPtr d);
+    [DllImport("user32")] private static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode)] private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
     [DllImport("user32", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode)] private static extern IntPtr OpenDesktop(string name, int flags, bool inherit, uint access);
     [DllImport("user32")] private static extern bool CloseDesktop(IntPtr d);

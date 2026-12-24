@@ -4,6 +4,7 @@ namespace Fly;
 /// The computer whose mouse and keyboard are in use. Decides for each event whether it stays here or goes to the other computer.
 /// Called by the system's input hook, which has to answer at once: nothing here waits.
 /// A key belongs to the computer where it was pressed until it is released, so no key can get stuck on either side.
+/// Shift, Ctrl, Alt and the Windows key come along with the mouse, and Caps Lock and Num Lock are the same on both sides.
 /// </summary>
 /// <param name="stop">The shortcut was pressed while the mouse is here. Must not wait for anything.</param>
 internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<bool> ready, Action<InputEvent> send, Func<bool>? stop = null)
@@ -15,6 +16,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
     private (int X, int Y) _left;
     private Edge _way;
     private long _restUntil;
+    private int _count, _movedX, _movedY; // of this visit
 
     /// <summary>After a visit was cut short, the pointer stays here this long, or it would be gone again with the next movement.</summary>
     public int Rest { get; init; } = 1000;
@@ -29,7 +31,9 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
 
     /// <summary>The mouse and keyboard work on the other computer now.</summary>
     public bool Away { get; private set; }
-    /// <summary>Counts the visits, so that a late answer to an earlier one is recognized.</summary>
+    /// <summary>A visit was just cut short, perhaps by someone who pressed the shortcut on the other keyboard.</summary>
+    public bool JustBack => Environment.TickCount64 < Interlocked.Read(ref _restUntil);
+    /// <summary>Different for each visit, so that a late answer to an earlier one is recognized. See <see cref="Arrival"/>.</summary>
     public int Visit { get; private set; }
 
     /// <param name="x">Where the pointer is.</param> <param name="tx">Where the movement would take it.</param>
@@ -40,7 +44,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
         {
             if (Away)
             {
-                if (tx != x || ty != y) send(new(InputKind.Move, tx - x, ty - y));
+                Send(tx - x, ty - y);
                 return true;
             }
             if (_localButtons.Count > 0) return false; // dragging something
@@ -48,10 +52,35 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             if (system.Screens.Step(x, y, tx - x, ty - y, way).Crossed is not { } along || !ready() || Environment.TickCount64 < _restUntil) return false;
             Blocked = !system.SeesKeys;
             if (Blocked || !system.OnDesktop) return false;
-            (Away, _left, _way, Visit) = (true, (x, y), way, (Visit + 1) & 0xFFFFFF);
-            send(new(InputKind.Enter, along, (int)way + Visit * 4));
+            Enter(x, y, way, along, false);
+            foreach (int k in _localKeys) if (KeyCode.IsModifier(k)) send(new(InputKind.Key, k, 1));
+            var (rx, ry) = system.Screens.Rest(x, y, tx - x, ty - y, way);
+            Send(rx, ry);
         }
         system.Park();
+        return true;
+    }
+
+    private void Enter(int x, int y, Edge way, int along, bool jump)
+    {
+        (Away, _left, _way, _movedX, _movedY) = (true, (x, y), way, 0, 0);
+        Visit = new Arrival(++_count, system.Locks, system.Screens.ScaleAt(x, y), jump).Pack();
+        send(new(InputKind.Enter, along, (int)way + Visit * 4));
+    }
+
+    private void Send(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0) return;
+        (_movedX, _movedY) = (_movedX + dx, _movedY + dy);
+        send(new(InputKind.Move, dx, dy));
+    }
+
+    /// <summary>The shortcut takes the mouse over without its touching the edge. Under the lock.</summary>
+    private bool Jump()
+    {
+        if (!ready() || _localButtons.Count > 0 || !system.OnDesktop) return false;
+        var (x, y) = system.Position;
+        Enter(x, y, edge(), 32768, true);
         return true;
     }
 
@@ -86,7 +115,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
         lock (_lock)
         {
             bool Held(int a, int b, int c) => _remoteKeys.Keys.Concat(_localKeys).Any(k => KeyCode.Vk(k) is var v && (v == a || v == b || v == c));
-            bool shortcut = down && KeyCode.Vk(code) == Backspace && Held(0x11, 0xA2, 0xA3) && Held(0x12, 0xA4, 0xA5);
+            bool jumped = false, shortcut = down && KeyCode.Vk(code) == Backspace && Held(0x11, 0xA2, 0xA3) && Held(0x12, 0xA4, 0xA5);
             if (!Away)
             {
                 if (_remoteKeys.TryGetValue(code, out long seen))
@@ -96,11 +125,28 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
                     _remoteKeys.Remove(code);
                     if (!down) return true;
                 }
-                if (shortcut && stop?.Invoke() == true) { _remoteKeys[code] = now; return true; }
+                if (shortcut && (stop?.Invoke() == true || (jumped = Jump()))) _remoteKeys[code] = now;
+                if (jumped) goto Over;
+                if (_remoteKeys.ContainsKey(code)) return true;
                 if (down) _localKeys.Add(code); else _localKeys.Remove(code);
                 return false;
             }
-            if (_localKeys.Contains(code)) { if (!down) _localKeys.Remove(code); return false; }
+            if (KeyCode.IsLock(code))
+            {
+                // Both computers get it, so that the light on the keyboard is right wherever the mouse is.
+                if (down) _localKeys.Add(code); else _localKeys.Remove(code);
+                send(new(InputKind.Key, code, down ? 1 : 0));
+                return false;
+            }
+            if (_localKeys.Contains(code))
+            {
+                if (down) return false;
+                _localKeys.Remove(code);
+                if (KeyCode.IsModifier(code)) send(new(InputKind.Key, code, 0));
+                return false;
+            }
+            // Still held since it brought the mouse here: its repeats don't send it back.
+            if (shortcut && _remoteKeys.TryGetValue(code, out long before) && now - before < 1100) { _remoteKeys[code] = now; return true; }
             if (down) _remoteKeys[code] = now; else _remoteKeys.Remove(code);
             if (!shortcut)
             {
@@ -109,6 +155,9 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             }
         }
         Return(); // Ctrl+Alt+Backspace always brings the mouse and keyboard back
+        return true;
+    Over:
+        system.Park();
         return true;
     }
 
@@ -126,17 +175,35 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
     }
 
     /// <summary>Back to this computer: through the edge at a place, or to where the pointer was.</summary>
-    public void Return(int? along = null, int? visit = null)
+    /// <param name="used">How much of the movement the other computer needed. The rest, which was still on its way, goes on here.</param>
+    public void Return(int? along = null, int? visit = null, (int X, int Y)? used = null)
     {
         (int X, int Y) to;
+        List<int> held = [];
         lock (_lock)
         {
             if (!Away || visit is { } v && v != Visit) return;
             Away = false;
-            if (along is null) _restUntil = Environment.TickCount64 + Rest;
+            if (along is null) Interlocked.Exchange(ref _restUntil, Environment.TickCount64 + Rest);
             send(new(InputKind.Leave));
-            to = along is { } a ? system.Screens.At(_way, a) : _left;
+            to = _left;
+            if (along is { } a)
+            {
+                to = system.Screens.At(_way, a);
+                if (used is { } u) to = system.Screens.Nearest(to.X + Math.Clamp(_movedX - u.X, -3000, 3000), to.Y + Math.Clamp(_movedY - u.Y, -3000, 3000));
+                held = [.. _remoteKeys.Keys.Where(KeyCode.IsModifier)];
+                foreach (int k in held) { _remoteKeys.Remove(k); _localKeys.Add(k); }
+            }
         }
         system.Unpark(to.X, to.Y);
+        // Not under the lock: the system may ask the hook first, and that may be waiting for the lock.
+        foreach (int k in held)
+        {
+            system.Adopt(k, true);
+            bool still;
+            lock (_lock) still = _localKeys.Contains(k);
+            if (!still) system.Adopt(k, false); // released just now
+        }
+        system.ShowArrival();
     }
 }

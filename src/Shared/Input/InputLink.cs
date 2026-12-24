@@ -51,7 +51,7 @@ internal sealed class InputLink : IDisposable
     {
         (_node, _system, _config) = (node, system, config);
         Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere);
-        Target = new InputTarget(system, () => Source.Away || !config.ShareInput, Source.Holds);
+        Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds);
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
@@ -205,10 +205,11 @@ internal sealed class InputLink : IDisposable
                 _trips[_tripCount++ % _trips.Length] = Stopwatch.GetElapsedTime(BinaryPrimitives.ReadInt64BigEndian(p.Span)).TotalMilliseconds;
                 ShowStatus();
             }
-            else if (type == Msg.InputBack && p.Length == 8)
+            else if (type == Msg.InputBack && (p.Length is 8 or 16))
             {
                 int along = BinaryPrimitives.ReadInt32BigEndian(p.Span[4..]);
-                Source.Return(along is >= 0 and <= 65535 ? along : null, BinaryPrimitives.ReadInt32BigEndian(p.Span));
+                (int, int)? used = p.Length == 16 ? (BinaryPrimitives.ReadInt32BigEndian(p.Span[8..]), BinaryPrimitives.ReadInt32BigEndian(p.Span[12..])) : null;
+                Source.Return(along is >= 0 and <= 65535 ? along : null, BinaryPrimitives.ReadInt32BigEndian(p.Span), used);
             }
             else throw new ProtocolException($"Unexpected {type}.");
         }
@@ -222,7 +223,7 @@ internal sealed class InputLink : IDisposable
         return t.Length == 0 ? default : (t[t.Length / 2], t[(int)(t.Length * 0.95)], t[^1], t.Length);
     }
 
-    private void ShowStatus() => Status = "Ready. Ctrl+Alt+Backspace brings the mouse back." + (_guarded ? " The other computer's lock screen works too." : "") +
+    private void ShowStatus() => Status = (_system.HearsShortcut ? "Ready. Ctrl+Alt+Backspace also switches." : "Ready. Ctrl+Alt+Backspace brings the mouse back.") + (_guarded ? " The other computer's lock screen works too." : "") +
         (Delay() is { Count: > 0 } d ? $"\nRound trip: {d.Typical:0.0} ms, 95% under {d.Slow:0.0} ms, worst {d.Worst:0} ms" : "");
 
     public void Dispose()

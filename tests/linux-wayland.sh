@@ -15,6 +15,7 @@ for i in $(seq 60); do own org.gnome.Mutter.InputCapture && own org.gnome.Shell 
 export WAYLAND_DISPLAY=wayland-9
 /usr/libexec/xdg-desktop-portal-gnome >"$H/portal-gnome" 2>&1 & pids="$pids $!"; sleep .7
 /usr/libexec/xdg-desktop-portal >"$H/portal" 2>&1 & pids="$pids $!"; sleep 1.2
+export DISPLAY=$(ls /tmp/.X11-unix 2>/dev/null | sed "s/X/:/" | tail -1) XAUTHORITY=$(ls $XDG_RUNTIME_DIR/.mutter-Xwaylandauth* 2>/dev/null | head -1) # for the ring
 FLY_TEST_WAYLAND=$H "$FLY_TESTS/Fly.Linux.Tests" DesktopInputTests.Wayland; r=$?
 [ $r = 0 ] || tail -n 5 "$H/shell" "$H/portal"
 kill $pids; exit $r' 2> >(grep -v "^dbus-daemon" >&2)

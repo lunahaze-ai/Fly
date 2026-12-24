@@ -7,6 +7,7 @@ namespace Fly.Tests;
 /// <summary>Real X servers and a real GNOME, without a screen. See tests/linux.sh and tests/linux-wayland.sh.</summary>
 public class DesktopInputTests
 {
+    private const int Ctrl = 0xA2 << 16 | 0x1D, Alt = 0xA4 << 16 | 0x38, Backspace = 0x08 << 16 | 0x0E;
     private const int A = 0x1E, Shift = 0xA0 << 16 | 0x2A, ShiftRight = 0xA1 << 16 | 0x36;
 
     [Fact] public void KeysSurviveBothWays()
@@ -33,6 +34,8 @@ public class DesktopInputTests
     // ---- X11 ----
 
     [DllImport("libXtst.so.6")] private static extern int XTestFakeRelativeMotionEvent(IntPtr d, int dx, int dy, nint delay);
+
+    [DllImport("libX11.so.6")] private static extern int XSetInputFocus(IntPtr d, nint w, int revert, nint time);
 
     [Fact] public async Task X11ToX11()
     {
@@ -66,13 +69,54 @@ public class DesktopInputTests
         hand.Key(A, false); await Until(() => !b.IsDown(A), "key up on B");
 
         // Back over the edge, with Shift still held.
-        Push(-900, 0);
+        Push(-301, 0);
         await Until(() => !la.Source.Away && !b.IsDown(Shift) && !b.IsDown(ShiftRight), "back, and Shift up on B");
         await Until(() => a.Position.X == 799, () => $"pointer back on A, at {a.Position}");
         hand.Key(Shift, false); hand.Key(ShiftRight, false);
         await Task.Delay(300);
         Push(-100, 0);
         await Until(() => a.Position.X == 699, "the mouse works on A again");
+
+        // Like one computer: held keys come along, and the rest of a fast movement goes on.
+        await Go(798, 300);
+        hand.Key(Shift, true); await Task.Delay(50);
+        Push(5, 0);
+        await Until(() => b.IsDown(Shift), "Shift came along");
+        hand.Key(Shift, false); await Until(() => !b.IsDown(Shift), "Shift up on B");
+        Push(-51, 0);
+        await Until(() => !la.Source.Away && a.Position.X == 749, () => $"goes on on A, at {a.Position}");
+
+        // Caps Lock is the same on both, wherever it is pressed.
+        const int Caps = 0x3A;
+        void Tap(int k) { hand.Key(k, true); hand.Key(k, false); }
+        Assert.Equal((false, false), a.Locks!.Value);
+        Tap(Caps); await Until(() => a.Locks!.Value.Caps, "Caps Lock on A");
+        Assert.False(b.Locks!.Value.Caps);
+        await Go(798, 300); Push(5, 0);
+        await Until(() => b.Locks!.Value.Caps, "B follows");
+        Tap(Caps); await Until(() => !b.Locks!.Value.Caps && !a.Locks!.Value.Caps, () => $"off on both: {a.Locks} {b.Locks}");
+
+        // The shortcut works both ways, and no window here sees it.
+        nint w = X.XCreateSimpleWindow(d, X.XDefaultRootWindow(d), 0, 0, 200, 200, 0, 0, 0), seen = 0;
+        X.XSelectInput(d, w, 1 | 2); X.XMapRaised(d, w); X.XFlush(d); await Task.Delay(100);
+        XSetInputFocus(d, w, 0, 0); X.XFlush(d);
+        void Shortcut() { hand.Key(Ctrl, true); hand.Key(Alt, true); Tap(Backspace); hand.Key(Alt, false); hand.Key(Ctrl, false); }
+        Shortcut();
+        await Until(() => !la.Source.Away, "back by the shortcut");
+        await Go(300, 200); await Task.Delay(1100);
+        unsafe void Count() { var e = stackalloc byte[256]; while (X.XPending(d) > 0) { X.XNextEvent(d, e); if (*(int*)e == 2 && *(uint*)(e + 84) == 22) seen++; } }
+        Tap(Backspace); await Task.Delay(100); Count();
+        Assert.Equal(1, seen); // an ordinary one arrives
+        Shortcut();
+        await Until(() => lb.Target.Active && b.Position == (400, 300), () => $"over by the shortcut, at {b.Position}");
+        Assert.False(b.IsDown(Ctrl) || b.IsDown(Backspace));
+        await Task.Delay(700); // held keys and the grab have settled
+        Push(20, 0); await Until(() => b.Position.X == 420, "the mouse works on B");
+        Tap(A); await Task.Delay(100); Count();
+        Assert.Equal(1, seen);
+        Shortcut();
+        await Until(() => !la.Source.Away && a.Position == (300, 200), () => $"back where it was, at {a.Position}");
+        await Task.Delay(1100);
 
         // Ends by itself when B goes away.
         await Go(798, 300); Push(5, 0);
@@ -170,9 +214,13 @@ public class DesktopInputTests
         Assert.Equal(new ScreenRect(0, 0, 1280, 800), w.Screens.Bounds);
 
         // Being used from the other computer, which is on the right.
+        nint x = X.XOpenDisplay(null); // as Fly's panel does: XWayland starts with the first program that needs it
+        Assert.NotEqual(0, x);
         var t = new InputTarget(w, () => false);
         void Play(InputKind k, int a = 0, int b = 0) => Assert.Null(t.Play(new(k, a, b)));
         Play(InputKind.Enter, 32768, (int)Edge.Left + 4);
+        await Task.Delay(150);
+        await hand.Picture($"{shots}/ring.png");
         await At(1279, 399, 0, "came in on the right");
         for (int i = 0; i < 100; i++) Play(InputKind.Move, -5, i % 2);
         await At(779, 449, 0, "moved");
@@ -182,6 +230,17 @@ public class DesktopInputTests
         await At(779, 449, 257, "Shift and the left button down");
         Play(InputKind.Leave);
         await At(779, 449, 0, "all released");
+
+        Assert.Equal((false, false), w.Locks!.Value);
+        foreach (bool caps in new[] { true, false })
+        {
+            Play(InputKind.Enter, 32768, (int)Edge.Left + new Arrival(2, (caps, false), 100, false).Pack() * 4);
+            await Wait(() => Task.FromResult(w.Locks!.Value.Caps == caps), $"Caps Lock follows: {caps}");
+            Play(InputKind.Move, -500, 50);
+            if (caps) { await Task.Delay(100); await hand.Picture($"{shots}/ring2.png"); }
+            Play(InputKind.Leave);
+        }
+        X.XCloseDisplay(x);
 
         // The other way: this mouse on the other computer.
         await hand.Push(900, -49);

@@ -26,8 +26,14 @@ public class InputTests
         public bool MoveTo(int x, int y) { if (Refuse) return false; Position = (x, y); Moved?.Invoke(); return true; }
         public bool Button(int b, bool down) { Hold(-b, down); return Do($"button {b} {down}"); }
         public bool Wheel(int a, bool s) => Do($"wheel {a} {s}");
-        public bool Key(int c, bool down) { Hold(c, down); return Do($"key {KeyCode.Vk(c):X} {down}"); }
+        public bool Key(int c, bool down) { Hold(c, down); if (down && Locks is { } l) Locks = (l.Caps ^ c == KeyCode.CapsLock, l.Num ^ c == KeyCode.NumLock); return Do($"key {KeyCode.Vk(c):X} {down}"); }
         private void Hold(int c, bool down) { if (Refuse || Ignore) return; if (down) Down[c] = true; else Down.TryRemove(c, out _); }
+        public (bool Caps, bool Num)? Locks { get; set; }
+        public readonly ConcurrentQueue<string> Adopted = new();
+        public int Rings, Shut;
+        public void Adopt(int c, bool down) => Adopted.Enqueue($"{KeyCode.Vk(c):X} {down}");
+        public void KeepMenusShut() => Interlocked.Increment(ref Shut);
+        public void ShowArrival() => Interlocked.Increment(ref Rings);
         public void Park() => Hidden = true;
         public void Unpark(int x, int y) { Hidden = false; Position = (x, y); }
         public void Listen(InputSource? s) { }
@@ -88,23 +94,24 @@ public class InputTests
 
         Assert.True(pc.Push(s, 50, 0));
         Assert.True(s.Away && pc.Hidden);
-        Assert.False(s.Key(Shift, false, 10)); // pressed here, so released here
+        Assert.False(s.Key(Shift, false, 10)); // pressed here, so released here, and there too
         Assert.True(s.Key(A, true, 20));
         Assert.True(s.Button(1, true));
         Assert.True(pc.Push(s, -3, 4));
         s.Return();
         Assert.False(pc.Hidden);
-        Assert.Equal([InputKind.Enter, InputKind.Key, InputKind.Button, InputKind.Move, InputKind.Leave], sent.Select(e => e.Kind));
-        Assert.Equal((-3, 4), (sent[3].A, sent[3].B));
+        Assert.Equal([InputKind.Enter, InputKind.Key, InputKind.Move, InputKind.Key, InputKind.Key, InputKind.Button, InputKind.Move, InputKind.Leave], sent.Select(e => e.Kind));
+        Assert.Equal([new(InputKind.Key, Shift, 1), new(InputKind.Move, 49, 0), new(InputKind.Key, Shift, 0)], sent[1..4]); // 999 + 50: 49 pixels past the first one over there
+        Assert.Equal((-3, 4), (sent[6].A, sent[6].B));
 
         Assert.True(s.Key(A, true, 500)); // still held: its repeats and its release don't appear here
         Assert.True(s.Key(A, false, 600));
         Assert.True(s.Button(1, false));
         Assert.False(s.Key(A, true, 700)); // pressed anew
         Assert.False(s.Key(A, false, 710));
-        Assert.Equal(5, sent.Count);
+        Assert.Equal(8, sent.Count);
         s.Return(); // nothing to do
-        Assert.Equal(5, sent.Count);
+        Assert.Equal(8, sent.Count);
     }
 
     [Fact] public void ShortcutBringsTheMouseBack()
@@ -213,6 +220,138 @@ public class InputTests
         Assert.False(s.Away || pc.Hidden);
     }
 
+    // ---- like one computer ----
+
+    [Fact] public async Task HeldKeysComeAlong()
+    {
+        using var t = await new Two().Start();
+        t.La.Source.Key(Ctrl, true, 0); t.La.Source.Key(A, true, 1);
+        await t.Cross();
+        t.La.Source.Button(1, true);
+        await Until(() => t.B.Log.Count == 2, "Ctrl+click on B");
+        Assert.Equal(["key A2 True", "button 1 True"], t.B.Log); // the letter stays: it would be typed twice
+        t.La.Source.Button(1, false);
+        Assert.False(t.La.Source.Key(Ctrl, false, 2)); // released on both
+        await Until(() => t.B.Down.IsEmpty, "all up on B");
+
+        // Shift pressed on B, back over the edge: Windows on A never saw the press and gets one now.
+        t.La.Source.Key(Shift, true, 10); t.La.Source.Key(Alt, true, 11); t.La.Source.Key(66 << 16 | 0x30, true, 12);
+        t.A.Push(t.La.Source, -5, 0);
+        await Until(() => t.A.Adopted.Count == 2, "Shift and Alt come back");
+        Assert.Equal(["A0 True", "A4 True"], t.A.Adopted.Order());
+        await Until(() => t.B.Down.IsEmpty, "nothing stays down on B");
+        Assert.Equal(1, t.B.Shut); // Alt goes up there without a menu
+        Assert.False(t.La.Source.Key(Shift, false, 20)); // the real release reaches Windows
+        Assert.True(t.La.Source.Key(66 << 16 | 0x30, false, 21)); // the letter's doesn't
+
+        // After the shortcut its own keys stay out.
+        t.La.Source.Key(Alt, false, 22);
+        await t.Cross();
+        t.La.Source.Key(Ctrl, true, 30); t.La.Source.Key(Alt, true, 31); t.La.Source.Key(Backspace, true, 32);
+        await Until(() => !t.A.Hidden, "back");
+        Assert.Equal(2, t.A.Adopted.Count);
+    }
+
+    [Fact] public async Task LocksAreTheSameOnBothSides()
+    {
+        using var t = await new Two().Start();
+        (t.A.Locks, t.B.Locks) = ((true, false), (false, true));
+        await t.Cross();
+        await Until(() => t.B.Locks == (true, false), "B follows A");
+        foreach (int caps in new[] { KeyCode.CapsLock, 0x3A }) // from Windows, from Linux
+        {
+            Assert.False(t.La.Source.Key(caps, true, 0)); // A gets it too, for the light on its keyboard
+            Assert.False(t.La.Source.Key(caps, false, 1));
+        }
+        await Until(() => t.B.Log.Count == 8, "Caps Lock on B");
+        Assert.Empty(t.B.Down);
+        t.La.Source.Return();
+        await Until(() => !t.Lb.Target.Active, "gone");
+        t.B.Log.Clear(); t.B.Locks = null; // Wayland doesn't always tell
+        t.La.Source.Key(Ctrl, true, 5); t.La.Source.Key(Alt, true, 6); t.La.Source.Key(Backspace, true, 7);
+        await Until(() => t.Lb.Target.Active, "over by the shortcut");
+        Assert.Empty(t.B.Log);
+    }
+
+    [Fact] public async Task ShortcutWorksBothWays()
+    {
+        using var t = await new Two().Start();
+        t.A.Position = (123, 45);
+        var s = t.La.Source;
+        s.Key(Ctrl, true, 0); s.Key(Alt, true, 1);
+        Assert.True(s.Key(Backspace, true, 2));
+        for (int i = 0; i < 20; i++) Assert.True(s.Key(Backspace, true, 500 + i * 33)); // held: goes over once
+        await Until(() => t.Lb.Target.Active, "pointer on B");
+        Assert.Equal((1000, 800), t.B.Position); // the middle, far from the edge that leads back
+        Assert.True(s.Away && t.A.Hidden);
+        Assert.Equal(1, t.B.Rings);
+        s.Key(Backspace, false, 1200); Assert.False(s.Key(Alt, false, 1201)); Assert.False(s.Key(Ctrl, false, 1202));
+        s.Key(A, true, 1300); s.Key(A, false, 1301);
+        await Until(() => t.B.Log.Count == 2, "typing on B");
+        Assert.Equal(["key 41 True", "key 41 False"], t.B.Log); // and nothing of the shortcut
+        s.Key(Ctrl, true, 2000); s.Key(Alt, true, 2001); s.Key(Backspace, true, 2002);
+        await Until(() => !t.Lb.Target.Active && !t.A.Hidden, "back on A");
+        Assert.Equal((123, 45), t.A.Position);
+        Assert.Equal(1, t.A.Rings);
+        for (int i = 0; i < 20; i++) Assert.True(s.Key(Backspace, true, 2500 + i * 33));
+        Assert.False(s.Away);
+        // Not while something is dragged.
+        s.Key(Backspace, false, 3200); s.Button(1, true);
+        Assert.False(s.Key(Backspace, true, 3300));
+    }
+
+    [Fact] public async Task SameSpeedOnScreensOfDifferentScale()
+    {
+        using var t = await new Two(new(0, 0, 2000, 1600, 200)).Start();
+        await t.Cross();
+        for (int i = 0; i < 100; i++) t.A.Push(t.La.Source, 3, 1);
+        await Until(() => t.B.Position.X == 600, "twice as many pixels");
+        Assert.InRange(t.B.Position.Y, 998, 1002);
+        // Nothing gets lost on the way back: A's own pixels again.
+        for (int i = 0; i < 100; i++) t.A.Push(t.La.Source, -5, 0);
+        await Until(() => !t.A.Hidden, "back on A");
+        Assert.InRange(t.A.Position.X, 999 - 201, 999 - 198);
+
+        // From 200 to 100 percent, slowly: half pixels add up.
+        var pc = new Computer();
+        var target = new InputTarget(pc, () => false);
+        target.Play(new(InputKind.Enter, 0, (int)Edge.Right + new Arrival(1, null, 200, false).Pack() * 4));
+        for (int i = 0; i < 100; i++) target.Play(new(InputKind.Move, 1, 1));
+        Assert.Equal((50, 50), pc.Position);
+        target.Play(new(InputKind.Enter, 0, (int)Edge.Right + 7 * 4)); // from an older version, which doesn't tell: as it was
+        for (int i = 0; i < 100; i++) target.Play(new(InputKind.Move, 1, 1));
+        Assert.Equal((100, 100), pc.Position);
+        Assert.Equal(7, target.Play(new(InputKind.Move, -500, 0))!.Value.Visit);
+        Assert.Null(target.Used);
+    }
+
+    [Fact] public void FastMovementsCrossWithoutACatch()
+    {
+        var m = new ScreenMap([new(0, 0, 1000, 1001)]);
+        // Diagonally: it leaves at the height where it meets the edge, not where it started.
+        Assert.InRange(m.Step(900, 400, 200, 200, Edge.Right).Crossed!.Value, 32700, 32800);
+        Assert.Equal((100, 100), m.Rest(900, 400, 200, 200, Edge.Right));
+        Assert.Equal((-90, 0), m.Rest(9, 400, -100, 0, Edge.Left));
+        Assert.Equal((0, -90), m.Rest(9, 9, 0, -100, Edge.Top));
+        Assert.Equal((0, 0), m.Rest(999, 400, 1, 0, Edge.Right));
+        Assert.Equal((0, 0), m.Rest(500, 1000, 0, 1, Edge.Bottom));
+    }
+
+    [Fact] public void ArrivalSurvivesTheTrip()
+    {
+        foreach (var locks in new (bool, bool)?[] { null, (false, false), (true, false), (false, true), (true, true) })
+            foreach (int scale in new[] { 100, 125, 150, 300, 775 })
+                foreach (bool jump in new[] { false, true })
+                {
+                    var a = new Arrival(0xFFFFF, locks, scale, jump);
+                    Assert.Equal(a, Arrival.Read(a.Pack()));
+                    var b = new byte[InputEvent.Size];
+                    new InputEvent(InputKind.Enter, 1, 3 + a.Pack() * 4).Write(b); // as older versions check it
+                    Assert.Equal(a.Pack(), InputEvent.Read(b).B >> 2);
+                }
+        Assert.Equal(new Arrival(12, null, 0, false), Arrival.Read(12));
+    }
+
     [Fact] public void RefusesBadEvents()
     {
         var b = new byte[InputEvent.Size];
@@ -224,21 +363,21 @@ public class InputTests
 
     // ---- two engines ----
 
-    private sealed class Two : IDisposable
+    private sealed class Two(ScreenRect? b = null) : IDisposable
     {
         public readonly Pair P = new();
-        public readonly Computer A = new(), B = new(new ScreenRect(0, 0, 2000, 1600));
+        public readonly Computer A = new(), B = new(b ?? new ScreenRect(0, 0, 2000, 1600));
         public readonly AppConfig Ca = new() { ShareInput = true }, Cb = new() { ShareInput = true, PeerSide = Edge.Left };
         public InputLink La = null!, Lb = null!;
-        public async Task<Two> Start(bool b = true)
+        public async Task<Two> Start(bool shared = true)
         {
             await P.Connect();
-            Cb.ShareInput = b;
+            Cb.ShareInput = shared;
             (La, Lb) = (new(P.A, A, Ca), new(P.B, B, Cb));
-            if (b) await Until(() => La.Status.StartsWith("Ready") && Lb.Status.StartsWith("Ready"), "links ready");
+            if (shared) await Until(() => La.Status.StartsWith("Ready") && Lb.Status.StartsWith("Ready"), "links ready");
             return this;
         }
-        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 5, 0)); await Until(() => Lb.Target.Active, "pointer on B"); }
+        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Lb.Target.Active, "pointer on B"); }
         public void Dispose() { La.Dispose(); Lb.Dispose(); P.Dispose(); }
     }
 
@@ -264,7 +403,7 @@ public class InputTests
         t.A.Push(t.La.Source, -400, 0);
         await Until(() => !t.La.Source.Away, "back on A");
         await Until(() => !t.A.Hidden, "pointer shown");
-        Assert.Equal(999, t.A.Position.X);
+        Assert.Equal(999 - 89, t.A.Position.X); // the 311th pixel arrives on A, and the movement goes on from there
         Assert.InRange(t.A.Position.Y, 99, 101); // the same height, as part of the screen
 
         // The other way round, with B's mouse. A can't take over while B's pointer is there.
@@ -277,7 +416,7 @@ public class InputTests
 
     [Fact] public async Task NothingHappensWithoutPermission()
     {
-        using var t = await new Two().Start(b: false);
+        using var t = await new Two().Start(shared: false);
         await Until(() => t.La.Status.Contains("other computer too"), "says what is missing");
         t.A.Position = (999, 400);
         Assert.False(t.A.Push(t.La.Source, 5, 0));
@@ -351,10 +490,20 @@ public class InputTests
         t.A.Push(t.La.Source, 600, 0); // B is still locked: comes straight back
         await Ended("B stays locked");
         Assert.Empty(t.B.Down);
+        t.B.OnDesktop = true;
 
-        // Without a visit the shortcut is an ordinary key.
+        // Pressed on B once more, it takes B's mouse to A. Not at once: A was only just given back.
         t.Lb.Source.Key(Ctrl, true, 100); t.Lb.Source.Key(Alt, true, 101);
-        Assert.False(t.Lb.Source.Key(Backspace, true, 102));
+        await Until(() => t.Lb.Source.CanLeave, "B may go");
+        Assert.True(t.Lb.Source.Key(Backspace, true, 102));
+        await Until(() => t.La.Target.Active, "B's mouse on A");
+        Assert.Equal((500, 400), t.A.Position); // in the middle of the screen
+        Assert.True(t.Lb.Source.Away);
+        t.Lb.Dispose();
+        // Without the other computer it is an ordinary key.
+        var alone = new InputSource(new Computer(), () => Edge.Right, () => false, _ => { });
+        alone.Key(Ctrl, true, 0); alone.Key(Alt, true, 1);
+        Assert.False(alone.Key(Backspace, true, 2));
     }
 
     [Fact] public async Task SilenceLeavesNoKeyDown()

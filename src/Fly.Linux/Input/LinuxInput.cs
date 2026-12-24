@@ -28,6 +28,8 @@ internal abstract class LinuxInput : IInputSystem
     public abstract bool Button(int button, bool down);
     public abstract bool Wheel(int amount, bool sideways);
     public abstract bool IsDown(int codeOrButton);
+    public virtual (bool Caps, bool Num)? Locks => null;
+    public virtual bool HearsShortcut => true;
     public abstract void Park();
     public abstract void Unpark(int x, int y);
     public abstract void Listen(InputSource? source);
@@ -78,6 +80,11 @@ internal abstract class LinuxInput : IInputSystem
             if (Source is { Away: true } s) s.Key(_repeats, true, Environment.TickCount64); else StopRepeat();
         }
     }
+
+    private PointerRing? _ring;
+    /// <param name="display">The X server to draw on.</param>
+    protected void ShowRing(string? display) => (_ring ??= new PointerRing(display, () => (Position, Screens))).Start();
+    public abstract void ShowArrival();
 
     // ---- lock screen and sleep ----
 

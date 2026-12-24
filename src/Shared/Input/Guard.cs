@@ -18,7 +18,7 @@ internal sealed record GuardPeer(Guid Me, string Name, Guid Peer, byte[] Key);
 internal static class Guard
 {
     /// <summary>Raised when the installed guard has to be replaced.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>Where the controlling computer keeps the guard's key, next to the normal one.</summary>
     public static Guid KeyId(Guid device) => new(CryptoService.Hash("Fly guard v1"u8.ToArray(), device.ToByteArray()).AsSpan(0, 16));
@@ -113,7 +113,7 @@ internal static class InputServer
     /// <param name="cts">Its cancellation has to close the connection. Its time limit is set here. The caller releases the target afterwards.</param>
     public static async Task RunAsync(SecureChannel ch, Func<InputTarget?> allowed, InputTarget target, CancellationTokenSource cts)
     {
-        var back = new byte[8];
+        var back = new byte[16];
         target.Release();
         while (true)
         {
@@ -128,14 +128,16 @@ internal static class InputServer
             }
             if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
             for (int i = 0; i < p.Length; i += InputEvent.Size)
-                if (target.Play(InputEvent.Read(p.Span[i..])) is { } end) await Back(end.Visit, end.Along);
+                if (target.Play(InputEvent.Read(p.Span[i..])) is { } end) await Back(end.Visit, end.Along, end.Along < 0 ? null : target.Used);
         }
 
-        ValueTask Back(int visit, int along)
+        ValueTask Back(int visit, int along, (int X, int Y)? used = null)
         {
             BinaryPrimitives.WriteInt32BigEndian(back, visit);
             BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), along);
-            return ch.SendAsync(Msg.InputBack, back, cts.Token);
+            BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(8), used?.X ?? 0);
+            BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(12), used?.Y ?? 0);
+            return ch.SendAsync(Msg.InputBack, back.AsMemory(0, used is null ? 8 : 16), cts.Token); // older versions expect 8
         }
     }
 }

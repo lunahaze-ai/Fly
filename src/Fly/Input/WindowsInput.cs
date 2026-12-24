@@ -28,7 +28,8 @@ internal sealed unsafe class WindowsInput : IInputSystem
     }
     private void OnScreens(object? s, EventArgs e) { _screens = null; _source?.Return(); }
 
-    public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom))]);
+    public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom, Scale(b)))]);
+    private static int Scale(Rectangle b) => GetDpiForMonitor(MonitorFromPoint(new(b.Left + b.Width / 2, b.Top + b.Height / 2), 2), 0, out int dpi, out _) == 0 ? dpi * 100 / 96 : 100;
     public (int X, int Y) Position => GetCursorPos(out var p) ? (p.X, p.Y) : (0, 0);
 
     // ---- the real mouse and keyboard ----
@@ -55,6 +56,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     }
 
     private Blank? _blank; // hook thread only
+    private ArrivalRing? _ring; // too
     private IntPtr _mouse, _keyboard;
     private long _heard;
     private HookProc? _onMouse, _onKey; // kept, or the garbage collector would take them from under Windows
@@ -65,6 +67,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
         SynchronizationContext.SetSynchronizationContext(_hooks = new WindowsFormsSynchronizationContext());
         (_onMouse, _onKey) = (OnMouse, OnKey);
         SetHooks();
+        _ring = new ArrivalRing();
         // Tells when the lock screen, Ctrl+Alt+Del or a UAC prompt comes up. The hooks see nothing there, not even a release.
         WinEventProc onSwitch = (_, _, _, _, _, _, _) => Interrupted?.Invoke();
         var switches = SetWinEventHook(0x0020, 0x0020, 0, onSwitch, 0, 0, 0);
@@ -77,7 +80,8 @@ internal sealed unsafe class WindowsInput : IInputSystem
         GC.KeepAlive(onSwitch);
         Unhook();
         _blank?.Dispose();
-        _blank = null;
+        _ring?.Dispose();
+        (_blank, _ring) = (null, null);
     }
 
     private void SetHooks()
@@ -152,6 +156,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     public void Park() => _hooks?.Post(_ =>
     {
         if (_source is not { Away: true }) return;
+        if (new[] { 0x12, 0x5B, 0x5C }.Any(k => (GetAsyncKeyState(k) & 0x8000) != 0)) KeepMenusShut(); // its release will be seen here
         var b = Screen.PrimaryScreen!.Bounds;
         (_blank ??= new Blank()).ShowAt(b.Left + b.Width / 2, b.Top + b.Height / 2);
         SetCursorPos(b.Left + b.Width / 2, b.Top + b.Height / 2);
@@ -163,6 +168,8 @@ internal sealed unsafe class WindowsInput : IInputSystem
         _blank?.Hide();
         SetCursorPos(x, y);
     }, null);
+
+    public void ShowArrival() => _hooks?.Post(_ => _ring?.Start(), null);
 
     /// <summary>A small window that can't be seen and shows no pointer. Clicks never reach it: they are on the other computer.</summary>
     private sealed class Blank : Form
@@ -229,6 +236,19 @@ internal sealed unsafe class WindowsInput : IInputSystem
     }
 
     // ---- made-up input ----
+
+    /// <summary>As .NET's Console.CapsLock does it.</summary>
+    public (bool Caps, bool Num)? Locks => ((GetKeyState(0x14) & 1) != 0, (GetKeyState(0x90) & 1) != 0);
+
+    /// <summary>The hook kept the press from Windows, so Windows gets one now. The release will be the real one.</summary>
+    public void Adopt(int code, bool down) => Key(code, down);
+
+    /// <summary>A key that no program knows, pressed in between. AutoHotkey does the same.</summary>
+    public void KeepMenusShut()
+    {
+        Send(new Input { Type = 1, KeyVk = 0xE8 });
+        Send(new Input { Type = 1, KeyVk = 0xE8, KeyFlags = 0x0002 });
+    }
 
     public bool IsDown(int k) => (GetAsyncKeyState(k < 0 ? -k switch { 1 => 1, 2 => 2, 3 => 4, 4 => 5, _ => 6 } : Here(k)) & 0x8000) != 0;
 
@@ -325,6 +345,9 @@ internal sealed unsafe class WindowsInput : IInputSystem
     [DllImport("user32")] private static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32")] private static extern uint MapVirtualKey(uint code, uint kind);
     [DllImport("user32")] private static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32")] private static extern short GetKeyState(int vk);
+    [DllImport("user32")] private static extern IntPtr MonitorFromPoint(Point p, uint flags);
+    [DllImport("shcore")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out int x, out int y);
     [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("kernel32", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int id);

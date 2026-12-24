@@ -30,6 +30,10 @@ internal sealed class WaylandInput(string folder) : LinuxInput
     public override bool CanPlay => _out is { } o && o.Has(Ei.Can.Absolute) && o.Has(Ei.Can.Keyboard);
     public override string? Problem => _outProblem ?? _inProblem;
 
+    public override bool HearsShortcut => false; // the desktop hands over the keyboard only with the mouse
+    public override (bool Caps, bool Num)? Locks => _in?.Locks ?? _out?.Locks;
+    public override void ShowArrival() => ShowRing(null); // through XWayland
+
     // ---- playing ----
 
     public override bool MoveTo(int x, int y) { _at = (x, y); return _out?.PlayMove(x, y) == true; }
@@ -228,6 +232,8 @@ internal sealed class WaylandInput(string folder) : LinuxInput
                 zones.Add(new(x, y, x + w, y + h));
             }
             if (zones.Count == 0) return;
+            // Only the other permission tells the scale.
+            for (int i = 0; i < zones.Count; i++) if (_screens.Screens.FirstOrDefault(s => s with { Scale = 100 } == zones[i]) is { Scale: > 0 } known) zones[i] = known;
             if (!_screens.Same(zones)) _screens = new ScreenMap(zones);
             var lines = _screens.Borders(side).ToList();
             uint set = z["zone_set"].GetUInt32();

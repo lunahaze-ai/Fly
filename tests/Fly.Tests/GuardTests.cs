@@ -54,7 +54,7 @@ public class GuardTests
             return l;
         }
 
-        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 5, 0)); await Until(() => Target.Active, "pointer on B"); }
+        public async Task Cross() { A.Position = (999, 400); Assert.True(A.Push(La.Source, 1, 0)); await Until(() => Target.Active, "pointer on B"); }
         public void Dispose() { _stop.Cancel(); La?.Dispose(); P.Dispose(); }
     }
 
@@ -74,7 +74,7 @@ public class GuardTests
         await Until(() => w.La.UsesGuard, "connected again");
         await Task.Delay(1050); // the rest after an interrupted visit
         await w.Cross();
-        w.A.Push(w.La.Source, -400, 0);
+        w.A.Push(w.La.Source, -1, 0);
         await Until(() => !w.La.Source.Away, "back over the edge");
         Assert.Equal(999, w.A.Position.X);
         await w.Cross();
@@ -103,7 +103,7 @@ public class GuardTests
         w.Guarded(key!);
         await Task.Delay(1000);
         Assert.True(w.La.Source.Away); // not interrupted
-        w.A.Push(w.La.Source, -400, 0);
+        w.A.Push(w.La.Source, -5, 0);
         await Until(() => !w.La.Source.Away, "back");
         for (int i = 0; i < 3 && !w.La.UsesGuard; i++) { w.Guarded(key!); await Task.Delay(1500); } // it tries again by itself, but later
         Assert.True(w.La.UsesGuard);

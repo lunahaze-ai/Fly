@@ -75,6 +75,10 @@ internal sealed unsafe class Ei : IDisposable
         if (!_stop) Closed?.Invoke();
     }
 
+    private volatile int _locked = -1;
+    /// <summary>Null until the desktop has said it.</summary>
+    public (bool Caps, bool Num)? Locks => _locked is >= 0 and var m ? ((m & 2) != 0, (m & 16) != 0) : null;
+
     private double _smoothX, _smoothY;
     private int _stepsX, _stepsY;
 
@@ -93,7 +97,7 @@ internal sealed unsafe class Ei : IDisposable
                 for (nuint i = 0; ei_device_get_region(h, i) is not 0 and var r; i++)
                 {
                     int x = (int)ei_region_get_x(r), y = (int)ei_region_get_y(r);
-                    d.Regions.Add(new(x, y, x + (int)ei_region_get_width(r), y + (int)ei_region_get_height(r)));
+                    d.Regions.Add(new(x, y, x + (int)ei_region_get_width(r), y + (int)ei_region_get_height(r), Math.Max(25, (int)Math.Round(ei_region_get_physical_scale(r) * 100))));
                 }
                 _devices.Add(d);
                 return true;
@@ -104,6 +108,7 @@ internal sealed unsafe class Ei : IDisposable
             case 8:
                 if (Find(e) is { } resumed) { resumed.Ready = true; if (_sender) ei_device_start_emulating(resumed.Handle, ++_sequence); }
                 return true;
+            case 9: _locked = (int)ei_event_keyboard_get_xkb_mods_locked(e); return false;
             case 300:
                 double dx = ei_event_pointer_get_dx(e), dy = ei_event_pointer_get_dy(e);
                 events.Add(() => Motion?.Invoke(dx, dy));
@@ -186,6 +191,8 @@ internal sealed unsafe class Ei : IDisposable
     [DllImport(Lib)] private static extern nint ei_device_unref(nint d);
     [DllImport(Lib)] [return: MarshalAs(UnmanagedType.U1)] private static extern bool ei_device_has_capability(nint d, int cap);
     [DllImport(Lib)] private static extern nint ei_device_get_region(nint d, nuint index);
+    [DllImport(Lib)] private static extern double ei_region_get_physical_scale(nint r);
+    [DllImport(Lib)] private static extern uint ei_event_keyboard_get_xkb_mods_locked(nint e);
     [DllImport(Lib)] private static extern uint ei_region_get_x(nint r);
     [DllImport(Lib)] private static extern uint ei_region_get_y(nint r);
     [DllImport(Lib)] private static extern uint ei_region_get_width(nint r);

@@ -45,13 +45,15 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 
 1. Stop Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs. On Windows, Deskflow is a service that starts again with Windows, so closing its window isn't enough. In PowerShell as administrator: `Stop-Service Deskflow; Set-Service Deskflow -StartupType Manual`.
 2. In Settings on both computers, turn on **Share mouse and keyboard**. On one of them, choose where the other computer is; that one follows by itself.
-3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace on either keyboard brings it back.
+3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace takes it over without touching the edge, and on either keyboard brings it back.
+
+It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can be held while crossing, Caps Lock and Num Lock are the same on both, the pointer keeps its speed on screens of different scale, and a faint ring shows for half a second where it arrived.
 
 The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Settings shows how long a round trip takes.
 
 **Linux:** With Wayland, which Ubuntu uses, your desktop asks for permission. It needs GNOME 45 (Ubuntu 24.04) or Plasma 6.1. There are two questions: turn on the switch in each and choose **Share**. GNOME remembers the first answer; it asks the second one again each time Fly starts. While sharing is on, GNOME shows an orange symbol in the top bar; click it to stop. With X11 there are no questions.
 
-Under Wayland, Ctrl+Alt+Backspace works only on the keyboard whose mouse is in use, not on the Linux computer that is being controlled. There, use the orange symbol.
+Under Wayland, Ctrl+Alt+Backspace only brings the mouse back, and only on the keyboard whose mouse is in use, not on the Linux computer that is being controlled. There, use the orange symbol.
 
 The lock screen of a Linux computer can't be controlled from the other one: the mouse goes back when it is locked.
 

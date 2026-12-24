@@ -6,7 +6,7 @@ internal enum InputKind : byte { Enter = 1, Leave, Move, Button, Wheel, Key }
 
 /// <summary>
 /// One mouse or keyboard event on its way to the other computer: 9 bytes.
-/// Enter: A = where along the edge (0 to 65535), B = the edge it left through + visit number * 4. Move: A, B = pixels.
+/// Enter: A = where along the edge (0 to 65535), B = the edge it left through + visit * 4, see <see cref="Arrival"/>. Move: A, B = pixels there.
 /// Button: A = 1 left, 2 right, 3 middle, 4 and 5 the extra ones. Wheel: A = amount, B = 1 when sideways.
 /// Key: A = <see cref="KeyCode"/>. Button and Key: B = 1 when pressed.
 /// </summary>
@@ -39,6 +39,23 @@ internal readonly record struct InputEvent(InputKind Kind, int A = 0, int B = 0)
     }
 }
 
+/// <summary>
+/// What the other computer has to know when the mouse arrives, packed into the number of the visit. Versions before 0.5.95
+/// send only the count, so everything else is zero then, and they return the number as it is.
+/// </summary>
+/// <param name="Locks">Caps Lock and Num Lock, or null when the system doesn't tell.</param>
+/// <param name="Scale">Of the screen that the mouse left, in percent. 0: unknown.</param>
+/// <param name="Jump">By the shortcut, not through the edge.</param>
+internal readonly record struct Arrival(int Count, (bool Caps, bool Num)? Locks, int Scale, bool Jump)
+{
+    private const int Step = 25; // percent
+
+    public int Pack() => Count & 0xFFFFF | (Locks is { } l ? 1 << 20 | (l.Caps ? 1 << 21 : 0) | (l.Num ? 1 << 22 : 0) : 0)
+        | Math.Clamp((Scale + Step / 2) / Step, 1, 31) << 23 | (Jump ? 1 << 28 : 0);
+
+    public static Arrival Read(int visit) => new(visit & 0xFFFFF, (visit & 1 << 20) != 0 ? ((visit & 1 << 21) != 0, (visit & 1 << 22) != 0) : null, (visit >> 23 & 31) * Step, (visit & 1 << 28) != 0);
+}
+
 /// <summary>A key by its place on the keyboard, so that each computer applies its own layout, and by its Windows number for keys that have no place.</summary>
 internal static class KeyCode
 {
@@ -47,6 +64,13 @@ internal static class KeyCode
     public static int Scan(int code) => code & 0xFF;
     public static bool Extended(int code) => (code & 0x100) != 0;
     public static int Vk(int code) => code >> 16 & 0xFF;
+
+    public static readonly int CapsLock = Make(0x3A, false, 0x14), NumLock = Make(0x45, true, 0x90);
+    public static bool IsLock(int code) => Vk(code) is 0x14 or 0x90 || Vk(code) == 0 && (code & 0x1FF) == 0x3A;
+    /// <summary>Alt and the Windows key open a menu when they are released and nothing else was pressed.</summary>
+    public static bool OpensMenu(int code) => Vk(code) is 0x12 or 0xA4 or 0xA5 or 0x5B or 0x5C;
+    /// <summary>Shift, Ctrl, Alt and the Windows key: they are held while the mouse does something.</summary>
+    public static bool IsModifier(int code) => Vk(code) is 0x10 or 0x11 or >= 0xA0 and <= 0xA3 || OpensMenu(code);
 }
 
 /// <summary>What the system has to offer for sharing the mouse and keyboard.</summary>
@@ -72,6 +96,16 @@ internal interface IInputSystem : IDisposable
     void Unpark(int x, int y);
     /// <summary>Passes the real mouse and keyboard to the source from now on; null stops it.</summary>
     void Listen(InputSource? source);
+    /// <summary>Whether Caps Lock and Num Lock are on, or null when the system doesn't tell.</summary>
+    (bool Caps, bool Num)? Locks => null;
+    /// <summary>A key that was pressed while the mouse was away came back with it, still held. Only Windows has to be told.</summary>
+    void Adopt(int code, bool down) { }
+    /// <summary>Alt or the Windows key is about to be released on this computer and must not open a menu.</summary>
+    void KeepMenusShut() { }
+    /// <summary>Shows for a moment where the pointer is. Doesn't wait.</summary>
+    void ShowArrival() { }
+    /// <summary>The keyboard can be heard while the mouse is here, so the shortcut also works from here.</summary>
+    bool HearsShortcut => true;
     /// <summary>What is missing before this works, for the settings page, or null.</summary>
     string? Problem => null;
     /// <summary>Whether the system lets this program move the pointer and type.</summary>

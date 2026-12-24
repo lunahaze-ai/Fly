@@ -10,6 +10,12 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     private Edge _back;
     private int _visit;
     private int? _ended;
+    private Arrival _arrival;
+    private double _restX, _restY;
+    private int _movedX, _movedY; // as the other computer counts
+
+    /// <summary>How much of the movement this computer used until the pointer went back, for <see cref="InputSource.Return"/>. Null for older versions.</summary>
+    public (int X, int Y)? Used { get; private set; }
     private readonly Dictionary<int, bool> _owed = []; // releases that aren't confirmed yet, and whether the system took them
     private Timer? _retry;
 
@@ -27,8 +33,18 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 (_back, _visit) = (ScreenMap.Opposite((Edge)(e.B & 3)), e.B >> 2);
                 if (busy() || !system.OnDesktop) return (_visit, -1);
                 Active = true;
-                var (x, y) = system.Screens.At(_back, e.A);
-                return Check(system.MoveTo(x, y));
+                _arrival = Arrival.Read(_visit);
+                (_restX, _restY, _movedX, _movedY, Used) = (0, 0, 0, 0, null);
+                var (ox, oy) = _arrival.Jump ? system.Position : default;
+                var (x, y) = _arrival.Jump ? system.Screens.Middle(ox, oy) : system.Screens.At(_back, e.A);
+                if (!system.MoveTo(x, y)) return Check(false);
+                if (_arrival.Locks is { } want && system.Locks is { } have)
+                {
+                    if (want.Caps != have.Caps) Tap(KeyCode.CapsLock);
+                    if (want.Num != have.Num) Tap(KeyCode.NumLock);
+                }
+                system.ShowArrival();
+                return null;
             }
             if (!Active) return null; // still on its way when the visit ended
             switch (e.Kind)
@@ -36,8 +52,21 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 case InputKind.Leave: Release(); return null;
                 case InputKind.Move:
                     var (px, py) = system.Position; // asked each time, because someone may use the mouse here too
-                    var s = system.Screens.Step(px, py, e.A, e.B, _back);
-                    if (s.Crossed is { } along && _buttons.Count == 0) { Release(); return (_visit, along); }
+                    (_movedX, _movedY) = (_movedX + e.A, _movedY + e.B);
+                    // The hand feels the same speed on both screens, although one may have more pixels for the same size.
+                    double k = _arrival.Scale == 0 ? 1 : Math.Clamp((double)system.Screens.ScaleAt(px, py) / _arrival.Scale, 0.25, 4);
+                    (_restX, _restY) = (_restX + e.A * k, _restY + e.B * k);
+                    int dx = (int)_restX, dy = (int)_restY;
+                    (_restX, _restY) = (_restX - dx, _restY - dy);
+                    if (dx == 0 && dy == 0) return null;
+                    var s = system.Screens.Step(px, py, dx, dy, _back);
+                    if (s.Crossed is { } along && _buttons.Count == 0)
+                    {
+                        var (lx, ly) = system.Screens.Rest(px, py, dx, dy, _back);
+                        if (_arrival.Scale != 0) Used = (_movedX - (int)Math.Round(lx / k), _movedY - (int)Math.Round(ly / k));
+                        Release();
+                        return (_visit, along);
+                    }
                     return Check(system.MoveTo(s.X, s.Y));
                 case InputKind.Button:
                     if (e.B == 1) { _buttons.Add(e.A); _owed.Remove(-e.A); } else if (!_buttons.Remove(e.A)) return null;
@@ -52,6 +81,8 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
         }
     }
 
+    private void Tap(int code) { system.Key(code, true); system.Key(code, false); }
+
     private (int, int)? Check(bool ok)
     {
         if (ok) return null;
@@ -65,6 +96,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
         lock (_lock)
         {
             Active = false;
+            if (_keys.Any(KeyCode.OpensMenu)) system.KeepMenusShut();
             foreach (int k in _keys) LetGo(k);
             foreach (int b in _buttons) LetGo(-b);
             _keys.Clear();
