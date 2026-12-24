@@ -145,6 +145,7 @@ internal sealed class TransferNode : IDisposable
         try
         {
             using var t = Timeout(HandshakeTimeout, ct);
+            using var close = t.Token.Register(s.Dispose); // see SecureChannel.CloseOn
             var (ch, id) = await Handshake.ConnectSessionAsync(s, Me, key, t.Token);
             if (id.DeviceId != peer.DeviceId) { ch.Dispose(); throw new TransferException("A different computer answered at that address.", retry: true); }
             Touch(ep, id.Name, true);
@@ -174,6 +175,7 @@ internal sealed class TransferNode : IDisposable
         {
             Tune(s);
             using var t = Timeout(HandshakeTimeout, default);
+            using var close = t.Token.Register(s.Dispose); // see SecureChannel.CloseOn
             var o = await Handshake.AcceptAsync(s, t.Token);
             var from = ((IPEndPoint)s.RemoteEndPoint!).Address;
             if (o.Mode == Handshake.ModePair)
@@ -184,6 +186,7 @@ internal sealed class TransferNode : IDisposable
                 {
                     using var p = await Handshake.AcceptPairAsync(s, o, Me, t.Token);
                     Release();
+                    close.Dispose();
                     await CompletePairingAsync(p, from, default);
                 }
                 finally { Interlocked.Exchange(ref _pairing, 0); }
@@ -195,6 +198,7 @@ internal sealed class TransferNode : IDisposable
             Release();
             Touch(new IPEndPoint(from, o.Peer.Port), o.Peer.Name, true);
             var (type, payload) = await ch.ReceiveAsync(t.Token);
+            close.Dispose(); // from here on, each kind of message has its own time limit
             switch (type)
             {
                 case Msg.Ping: await ch.SendAsync(Msg.Pong, default, t.Token); break;
@@ -206,6 +210,7 @@ internal sealed class TransferNode : IDisposable
                 case Msg.Content:
                     await ReceiveContentAsync(ch, JsonSerializer.Deserialize(payload.Span, WireJson.Default.ContentHead) ?? throw new ProtocolException("Bad clipboard content."));
                     break;
+                case Msg.Input: await ServeInputAsync(ch, o.Peer.DeviceId); break;
                 case Msg.Offer:
                     var offer = JsonSerializer.Deserialize(payload.Span, WireJson.Default.Offer) ?? throw new ProtocolException("Bad offer.");
                     await ReceiveAsync(ch, o.Peer, offer);
@@ -310,6 +315,7 @@ internal sealed class TransferNode : IDisposable
     {
         using var ch = await OpenSessionAsync(_stop.Token);
         using var t = Timeout(HandshakeTimeout, default);
+        using var close = ch.CloseOn(t.Token);
         await ch.SendAsync(type, default, t.Token);
         await ch.ExpectAsync(Msg.Pong, t.Token);
     }
@@ -325,6 +331,68 @@ internal sealed class TransferNode : IDisposable
             finally { lane.Release(); }
         }
         catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException) { }
+    }
+
+    // ---- mouse and keyboard ----
+
+    /// <summary>Who plays the other computer's mouse and keyboard here; null while the user doesn't want that. Asked again for every message.</summary>
+    public Func<InputTarget?>? AcceptInput { get; set; }
+    private CancellationTokenSource? _inputSession;
+
+    /// <summary>A connection that carries input events until one side closes it.</summary>
+    public async Task<SecureChannel> OpenInputAsync(CancellationToken ct)
+    {
+        var ch = await OpenSessionAsync(ct);
+        try
+        {
+            using var t = Timeout(HandshakeTimeout, ct);
+            using var close = ch.CloseOn(t.Token);
+            await ch.SendAsync(Msg.Input, default, t.Token);
+            var (type, _) = await ch.ReceiveAsync(t.Token);
+            return type == Msg.Pong ? ch : throw new TransferException("Turn it on in Fly on the other computer too");
+        }
+        catch (EndOfStreamException) { ch.Dispose(); throw new TransferException("The other computer needs this version of Fly"); }
+        catch { ch.Dispose(); throw; }
+    }
+
+    private async Task ServeInputAsync(SecureChannel ch, Guid from)
+    {
+        InputTarget? Allowed() => Peer?.DeviceId == from ? AcceptInput?.Invoke() : null;
+        if (Allowed() is not { } target) { await ch.SendAsync(Msg.InputRefused, default, _stop.Token); return; }
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        lock (_lock) { _inputSession?.Cancel(); _inputSession = cts; } // a reconnect replaces the old one
+        target.Release();
+        using var close = ch.CloseOn(cts.Token);
+        var back = new byte[8];
+        try
+        {
+            await ch.SendAsync(Msg.Pong, default, cts.Token);
+            while (true)
+            {
+                cts.CancelAfter(target.Active ? InputLink.Patience : TimeSpan.FromSeconds(15));
+                var (type, p) = await ch.ReceiveAsync(cts.Token);
+                if (type == Msg.Ping)
+                {
+                    if (Allowed() is null) return;
+                    await ch.SendAsync(Msg.Pong, p, cts.Token);
+                    continue;
+                }
+                if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
+                for (int i = 0; i < p.Length; i += InputEvent.Size)
+                {
+                    if (target.Play(InputEvent.Read(p.Span[i..])) is not { } end) continue;
+                    BinaryPrimitives.WriteInt32BigEndian(back, end.Visit);
+                    BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), end.Along);
+                    await ch.SendAsync(Msg.InputBack, back, cts.Token);
+                }
+            }
+        }
+        finally
+        {
+            bool latest;
+            lock (_lock) { latest = _inputSession == cts; if (latest) _inputSession = null; }
+            if (latest) target.Release(); // whatever happened: no key stays down
+        }
     }
 
     // ---- copied text, HTML and pictures ----
@@ -344,6 +412,7 @@ internal sealed class TransferNode : IDisposable
                 {
                     using var ch = await OpenSessionAsync(linked.Token);
                     using var t = Timeout(TimeSpan.FromSeconds(60), linked.Token);
+                    using var close = ch.CloseOn(t.Token);
                     await ch.SendAsync(Msg.Content, JsonSerializer.SerializeToUtf8Bytes(head, WireJson.Default.ContentHead), t.Token);
                     try { await ch.ExpectAsync(Msg.Pong, t.Token); }
                     catch (EndOfStreamException) { return false; } // older versions hang up on what they don't know
@@ -364,6 +433,7 @@ internal sealed class TransferNode : IDisposable
     private async Task ReceiveContentAsync(SecureChannel ch, ContentHead head)
     {
         using var cts = Timeout(TimeSpan.FromSeconds(60), default);
+        using var close = ch.CloseOn(cts.Token);
         lock (_lock) { _clipboardReceive?.Cancel(); _clipboardReceive = cts; } // only the latest copy counts
         try
         {

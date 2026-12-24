@@ -1,0 +1,176 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+
+namespace Fly;
+
+/// <summary>
+/// Shares the mouse and keyboard with the paired computer. Off unless the user turns it on, on both computers.
+/// Each side that is on keeps a connection of its own to the other one, so that crossing the edge takes no time
+/// and a file transfer can't stand in the way.
+/// </summary>
+internal sealed class InputLink : IDisposable
+{
+    private static readonly TimeSpan AwayPing = TimeSpan.FromMilliseconds(250), IdlePing = TimeSpan.FromSeconds(2);
+    /// <summary>Silence for this long during a visit ends it on both sides.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(2);
+
+    private readonly TransferNode _node;
+    private readonly IInputSystem _system;
+    private readonly AppConfig _config;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Lock _lock = new();
+    private readonly List<InputEvent> _queue = [];
+    private readonly SemaphoreSlim _some = new(0);
+    private readonly double[] _trips = new double[1000]; // milliseconds, during visits
+    private int _tripCount;
+    private volatile bool _connected;
+    private long _heard;
+    private CancellationTokenSource? _session;
+
+    public InputSource Source { get; }
+    public InputTarget Target { get; }
+    /// <summary>One line for the settings page.</summary>
+    public string Status { get; private set; } = "";
+    public bool InUse => Source.Away || Target.Active;
+
+    public InputLink(TransferNode node, IInputSystem system, AppConfig config)
+    {
+        (_node, _system, _config) = (node, system, config);
+        Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push);
+        Target = new InputTarget(system, () => Source.Away || !config.ShareInput);
+        node.AcceptInput = () => config.ShareInput && system.Rival() is null ? Target : null;
+        Apply();
+        _ = Task.Run(RunAsync);
+    }
+
+    /// <summary>The setting changed.</summary>
+    public void Apply()
+    {
+        if (!_config.ShareInput) { Source.Return(); Target.Release(); lock (_lock) _session?.Cancel(); }
+        _system.Listen(_config.ShareInput ? Source : null);
+    }
+
+    /// <summary>Called by the input hook. Movements that wait for the network are added up, so they never pile up.</summary>
+    private void Push(InputEvent e)
+    {
+        lock (_lock)
+        {
+            if (!_connected) return;
+            if (e.Kind == InputKind.Move && _queue.Count > 0 && _queue[^1] is { Kind: InputKind.Move } m) { _queue[^1] = new(InputKind.Move, m.A + e.A, m.B + e.B); return; }
+            _queue.Add(e);
+        }
+        _some.Release();
+    }
+
+    private async Task RunAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_config.ShareInput) Status = "";
+                else if (_system.Rival() is { } rival) Status = $"Quit {rival} first. Two programs can't share the mouse.";
+                else if (!_node.Online) Status = "Waiting for the other computer";
+                else await SessionAsync();
+            }
+            catch (Exception) when (_stop.IsCancellationRequested) { return; }
+            catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException)
+            { Status = e is TransferException ? e.Message : "The connection was lost. Trying again…"; }
+            finally { lock (_lock) { _connected = false; _queue.Clear(); } Source.Return(); }
+            try { await Task.Delay(1500, _stop.Token); } catch (OperationCanceledException) { }
+        }
+    }
+
+    private async Task SessionAsync()
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        lock (_lock) _session = cts;
+        try
+        {
+            using var ch = await _node.OpenInputAsync(cts.Token);
+            using var close = ch.CloseOn(cts.Token);
+            Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp());
+            lock (_lock) { _queue.Clear(); _connected = true; }
+            ShowStatus();
+            var listen = ListenAsync(ch, cts.Token);
+            try { await SpeakAsync(ch, listen, cts.Token); }
+            finally { cts.Cancel(); try { await listen; } catch (Exception) { } }
+        }
+        finally { lock (_lock) _session = null; }
+    }
+
+    private async Task SpeakAsync(SecureChannel ch, Task listen, CancellationToken ct)
+    {
+        var buffer = new byte[InputEvent.Size * InputEvent.MaxBatch];
+        var stamp = new byte[8];
+        long pinged = 0, looked = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            await _some.WaitAsync(Source.Away ? AwayPing : IdlePing, ct);
+            if (listen.IsCompleted) await listen; // tells why
+            int n = 0;
+            lock (_lock)
+            {
+                n = Math.Min(_queue.Count, InputEvent.MaxBatch);
+                for (int i = 0; i < n; i++) _queue[i].Write(buffer.AsSpan(i * InputEvent.Size));
+                _queue.RemoveRange(0, n);
+                if (_queue.Count > 0) _some.Release();
+            }
+            if (n > 0) await ch.SendAsync(Msg.Data, buffer.AsMemory(0, n * InputEvent.Size), ct);
+            if (Stopwatch.GetElapsedTime(pinged) >= (Source.Away ? AwayPing : IdlePing) * 0.9)
+            {
+                pinged = Stopwatch.GetTimestamp();
+                BinaryPrimitives.WriteInt64BigEndian(stamp, pinged);
+                await ch.SendAsync(Msg.Ping, stamp, ct);
+            }
+            if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _heard)) > (Source.Away ? Patience : IdlePing * 3)) throw new IOException("Silence.");
+            if (!Source.Away && Stopwatch.GetElapsedTime(looked) > IdlePing * 2)
+            {
+                looked = Stopwatch.GetTimestamp();
+                if (_system.Rival() is not null) return;
+            }
+        }
+    }
+
+    private async Task ListenAsync(SecureChannel ch, CancellationToken ct)
+    {
+        while (true)
+        {
+            var (type, p) = await ch.ReceiveAsync(ct);
+            Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp());
+            if (type == Msg.Pong && p.Length == 8)
+            {
+                if (!Source.Away) continue;
+                _trips[_tripCount++ % _trips.Length] = Stopwatch.GetElapsedTime(BinaryPrimitives.ReadInt64BigEndian(p.Span)).TotalMilliseconds;
+                ShowStatus();
+            }
+            else if (type == Msg.InputBack && p.Length == 8)
+            {
+                int along = BinaryPrimitives.ReadInt32BigEndian(p.Span[4..]);
+                Source.Return(along is >= 0 and <= 65535 ? along : null, BinaryPrimitives.ReadInt32BigEndian(p.Span));
+            }
+            else throw new ProtocolException($"Unexpected {type}.");
+        }
+    }
+
+    /// <summary>Round trips during visits, in milliseconds.</summary>
+    public (double Typical, double Slow, double Worst, int Count) Delay()
+    {
+        var t = _trips[..Math.Min(_tripCount, _trips.Length)];
+        Array.Sort(t);
+        return t.Length == 0 ? default : (t[t.Length / 2], t[(int)(t.Length * 0.95)], t[^1], t.Length);
+    }
+
+    private void ShowStatus() => Status = "Ready. Ctrl+Alt+Backspace brings the mouse back." +
+        (Delay() is { Count: > 0 } d ? $"\nRound trip: {d.Typical:0.0} ms, 95% under {d.Slow:0.0} ms, worst {d.Worst:0} ms" : "");
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        Source.Return();
+        Target.Release();
+        _system.Dispose();
+    }
+}

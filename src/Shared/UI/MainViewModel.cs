@@ -245,6 +245,9 @@ internal sealed class MainViewModel : Observable
 
     private void Save([CallerMemberName] string? name = null) { Raise(name); _host.ConfigChanged(); }
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
+    public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
+    public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
+    public string? InputStatus { get; set => Set(ref field, value); }
     public bool StartWithWindows { get => _config.StartWithWindows; set { _config.StartWithWindows = value; Save(); } }
     public bool ArrivalSound { get => _config.ArrivalSound; set { _config.ArrivalSound = value; Save(); } }
     public bool AutoUpdate { get => _config.AutoUpdate; set { _config.AutoUpdate = value; Save(); } }

@@ -18,6 +18,10 @@ internal sealed class AppConfig
     public bool ArrivalSound { get; set; }
     public bool AutoUpdate { get; set; } = true;
     public bool ClipboardSync { get; set; } = true;
+    /// <summary>The other computer may use this one's screen with its mouse and keyboard, and the other way round.</summary>
+    public bool ShareInput { get; set; }
+    /// <summary>On which side of this screen the other computer is.</summary>
+    public Edge PeerSide { get; set; } = Edge.Right;
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
     /// <summary>The program path that the firewall question was already asked for.</summary>

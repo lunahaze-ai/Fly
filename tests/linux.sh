@@ -8,7 +8,7 @@ for n in 91 92; do Xvfb :$n -listen tcp -nolisten unix -ac -screen 0 800x600x24 
 export FLY_TEST_DISPLAYS="127.0.0.1:91 127.0.0.1:92"
 for i in $(seq 50); do xclip -display 127.0.0.1:92 -o -selection clipboard 2>&1 | grep -q "Can't open" || break; sleep .1; done
 t="$1/Fly.Linux.Tests"; n=0; jobs=()
-for group in "TransferTests.SendsA TransferTests.N TransferTests.SendsF TransferTests.C TransferTests.Rep" "TransferTests.Res TransferTests.Rec TransferTests.L" "SecurityTests DiscoveryTests PolicyTests SystemTests" "UpdateTests" "ClipboardTests"; do
+for group in "TransferTests.SendsA TransferTests.N TransferTests.SendsF TransferTests.C TransferTests.Rep" "TransferTests.Res TransferTests.Rec TransferTests.L" "InputTests" "SecurityTests DiscoveryTests PolicyTests SystemTests" "UpdateTests" "ClipboardTests"; do
   "$t" $group >"$out/r$n" 2>&1 & jobs+=($!); n=$((n+1))
 done
 failed=0; for j in "${jobs[@]}"; do wait $j || failed=1; done

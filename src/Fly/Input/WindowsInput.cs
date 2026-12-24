@@ -1,0 +1,256 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace Fly;
+
+/// <summary>
+/// The real mouse and keyboard, through low-level hooks, and made-up input through SendInput.
+/// The hooks exist only while sharing is on. They have a thread of their own, because every movement on this computer
+/// waits for their answer. Made-up input from any program is never passed on, so two computers can't go in circles.
+/// Windows keeps programs like this one away from the lock screen, UAC prompts and windows that run as administrator.
+/// </summary>
+internal sealed unsafe class WindowsInput : IInputSystem
+{
+    private static readonly string[] Rivals = ["deskflow-core", "synergy-core", "synergys", "synergyc", "barriers", "barrierc", "input-leaps", "input-leapc", "MouseWithoutBorders", "PowerToys.MouseWithoutBorders"];
+    private readonly Lock _lock = new();
+    private volatile InputSource? _source;
+    private volatile ScreenMap? _screens;
+    private SynchronizationContext? _hooks; // posts to the hook thread
+    private Thread? _thread;
+
+    public WindowsInput() => Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnScreens;
+    private void OnScreens(object? s, EventArgs e) { _screens = null; _source?.Return(); }
+
+    public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom))]);
+    public (int X, int Y) Position => GetCursorPos(out var p) ? (p.X, p.Y) : (0, 0);
+
+    public string? Rival()
+    {
+        string? found = null;
+        foreach (var p in Process.GetProcesses())
+        {
+            if (found is null && Rivals.Contains(p.ProcessName, StringComparer.OrdinalIgnoreCase)) found = p.ProcessName.Split('-')[0] is var n && n.Equals("deskflow", StringComparison.OrdinalIgnoreCase) ? "Deskflow" : p.ProcessName;
+            p.Dispose();
+        }
+        return found;
+    }
+
+    // ---- the real mouse and keyboard ----
+
+    public void Listen(InputSource? source)
+    {
+        lock (_lock)
+        {
+            _source = source;
+            if (source is null)
+            {
+                _hooks?.Post(_ => Application.ExitThread(), null);
+                _thread?.Join(2000);
+                (_hooks, _thread) = (null, null);
+                return;
+            }
+            if (_thread is not null) return;
+            using var ready = new ManualResetEventSlim();
+            _thread = new Thread(() => Hook(ready)) { IsBackground = true, Name = "Input", Priority = ThreadPriority.Highest };
+            _thread.SetApartmentState(ApartmentState.STA);
+            _thread.Start();
+            ready.Wait(5000);
+        }
+    }
+
+    private Blank? _blank; // hook thread only
+    private IntPtr _mouse, _keyboard;
+    private long _heard;
+    private HookProc? _onMouse, _onKey; // kept, or the garbage collector would take them from under Windows
+
+    private void Hook(ManualResetEventSlim ready)
+    {
+        SynchronizationContext.SetSynchronizationContext(_hooks = new WindowsFormsSynchronizationContext());
+        (_onMouse, _onKey) = (OnMouse, OnKey);
+        SetHooks();
+        using var watch = new System.Windows.Forms.Timer { Interval = 1000 };
+        watch.Tick += (_, _) => CheckHooks();
+        watch.Start();
+        ready.Set();
+        Application.Run();
+        Unhook();
+        _blank?.Dispose();
+        _blank = null;
+    }
+
+    private void SetHooks()
+    {
+        var module = GetModuleHandle(null);
+        _mouse = SetWindowsHookEx(14, _onMouse!, module, 0);
+        _keyboard = SetWindowsHookEx(13, _onKey!, module, 0);
+        _heard = Environment.TickCount64;
+        Hooked = _mouse != 0 && _keyboard != 0;
+    }
+
+    internal bool Hooked { get; private set; }
+
+    private void Unhook() { UnhookWindowsHookEx(_mouse); UnhookWindowsHookEx(_keyboard); }
+
+    /// <summary>Windows drops a hook without a word when it once answers too late. Then input is seen by Windows, but not here.</summary>
+    private void CheckHooks()
+    {
+        var idle = SystemSetup.Idle().TotalMilliseconds;
+        if (Environment.TickCount64 - idle < _heard + 1500) return;
+        _source?.Return();
+        Unhook();
+        SetHooks();
+    }
+
+    private IntPtr OnMouse(int code, IntPtr message, IntPtr data)
+    {
+        if (code == 0)
+        {
+            _heard = Environment.TickCount64;
+            var m = (MouseData*)data;
+            if ((m->Flags & 3) == 0 && _source is { } s && Mouse(s, (int)message, m)) return 1;
+        }
+        return CallNextHookEx(0, code, message, data);
+    }
+
+    private static bool Mouse(InputSource s, int message, MouseData* m)
+    {
+        int high = m->Data >> 16;
+        switch (message)
+        {
+            case 0x200: return GetCursorPos(out var p) && s.Move(p.X, p.Y, m->X, m->Y);
+            case 0x201 or 0x202: return s.Button(1, message == 0x201);
+            case 0x204 or 0x205: return s.Button(2, message == 0x204);
+            case 0x207 or 0x208: return s.Button(3, message == 0x207);
+            case 0x20B or 0x20C: return s.Button(high == 2 ? 5 : 4, message == 0x20B);
+            case 0x20A: return s.Wheel(high, false);
+            case 0x20E: return s.Wheel(high, true);
+            default: return false;
+        }
+    }
+
+    private IntPtr OnKey(int code, IntPtr message, IntPtr data)
+    {
+        if (code == 0)
+        {
+            _heard = Environment.TickCount64;
+            var k = (KeyData*)data;
+            if ((k->Flags & 0x12) == 0 && _source is { } s)
+            {
+                // Windows makes up an extra Ctrl for AltGr. The other computer makes its own, if its layout has AltGr.
+                bool madeUp = (k->Scan & 0x200) != 0;
+                if (madeUp ? s.Away : s.Key(KeyCode.Make(k->Scan, (k->Flags & 1) != 0, k->Vk), (k->Flags & 0x80) == 0, _heard)) return 1;
+            }
+        }
+        return CallNextHookEx(0, code, message, data);
+    }
+
+    // The pointer waits in the middle of the main screen, where it can move in all directions, under a window that hides it.
+    public void Park() => _hooks?.Post(_ =>
+    {
+        if (_source is not { Away: true }) return;
+        var b = Screen.PrimaryScreen!.Bounds;
+        (_blank ??= new Blank()).ShowAt(b.Left + b.Width / 2, b.Top + b.Height / 2);
+        SetCursorPos(b.Left + b.Width / 2, b.Top + b.Height / 2);
+    }, null);
+
+    public void Unpark(int x, int y) => _hooks?.Post(_ =>
+    {
+        if (_source is { Away: true }) return; // already gone again
+        _blank?.Hide();
+        SetCursorPos(x, y);
+    }, null);
+
+    /// <summary>A small window that can't be seen and shows no pointer. Clicks never reach it: they are on the other computer.</summary>
+    private sealed class Blank : Form
+    {
+        private const int Side = 32;
+        private readonly IntPtr _none;
+        public Blank()
+        {
+            (FormBorderStyle, ShowInTaskbar, TopMost, StartPosition, Opacity, Text) = (FormBorderStyle.None, false, true, FormStartPosition.Manual, 0.01, "Fly pointer cover");
+            AutoScaleMode = AutoScaleMode.None;
+            var and = new byte[128]; Array.Fill(and, (byte)0xFF);
+            Cursor = new Cursor(_none = CreateCursor(0, 0, 0, 32, 32, and, new byte[128]));
+        }
+        public void ShowAt(int x, int y) { Bounds = new Rectangle(x - Side / 2, y - Side / 2, Side, Side); Show(); }
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } } // never active, not in Alt+Tab
+        protected override void Dispose(bool all) { base.Dispose(all); DestroyCursor(_none); }
+    }
+
+    // ---- made-up input ----
+
+    public bool MoveTo(int x, int y)
+    {
+        var (nx, ny) = Absolute(x, y, Screens.Bounds);
+        return Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 });
+    }
+
+    /// <summary>Windows wants 0 to 65535 across all screens and rounds down. This rounds up, which gives back the exact pixel.</summary>
+    internal static (int, int) Absolute(int x, int y, ScreenRect b)
+    {
+        static int Part(int at, int size) => (int)((at * 65536L + size - 1) / size);
+        return (Part(x - b.Left, b.Right - b.Left), Part(y - b.Top, b.Bottom - b.Top));
+    }
+
+    public bool Button(int button, bool down) => Send(button switch
+    {
+        1 => new Input { MouseFlags = down ? 0x0002 : 0x0004 },
+        2 => new Input { MouseFlags = down ? 0x0008 : 0x0010 },
+        3 => new Input { MouseFlags = down ? 0x0020 : 0x0040 },
+        _ => new Input { MouseFlags = down ? 0x0080 : 0x0100, MouseValue = button - 3 },
+    });
+
+    public bool Wheel(int amount, bool sideways) => Send(new Input { MouseFlags = sideways ? 0x1000 : 0x0800, MouseValue = amount });
+
+    public bool Key(int code, bool down)
+    {
+        int vk = KeyCode.Vk(code), scan = KeyCode.Scan(code);
+        // Keys whose place is missing or shared with another key: Pause, Print Screen, Num Lock, volume and browser keys.
+        bool byNumber = scan == 0 || vk is 0x13 or 0x2C or 0x90 or >= 0xA6 and <= 0xB7;
+        return Send(new Input
+        {
+            Type = 1,
+            KeyVk = (ushort)(byNumber ? vk : 0),
+            KeyScan = (ushort)scan,
+            KeyFlags = (byNumber ? 0 : 0x0008) | (KeyCode.Extended(code) ? 0x0001 : 0) | (down ? 0 : 0x0002),
+        });
+    }
+
+    private static bool Send(Input i) => SendInput(1, &i, sizeof(Input)) == 1;
+
+    public void Dispose()
+    {
+        Listen(null);
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnScreens;
+    }
+
+    // Offsets for 64-bit Windows: the mouse and the keyboard share the bytes after the type.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct Input
+    {
+        [FieldOffset(0)] public int Type;
+        [FieldOffset(8)] public int X;
+        [FieldOffset(12)] public int Y;
+        [FieldOffset(16)] public int MouseValue;
+        [FieldOffset(20)] public int MouseFlags;
+        [FieldOffset(8)] public ushort KeyVk;
+        [FieldOffset(10)] public ushort KeyScan;
+        [FieldOffset(12)] public int KeyFlags;
+    }
+    private readonly record struct MouseData(int X, int Y, int Data, int Flags, int Time, nint Extra);
+    private readonly record struct KeyData(int Vk, int Scan, int Flags, int Time, nint Extra);
+    private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
+
+    [DllImport("user32", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int type, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
+    [DllImport("user32", SetLastError = true)] private static extern uint SendInput(uint count, Input* inputs, int size);
+    [DllImport("user32")] private static extern bool GetCursorPos(out Point p);
+    [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] private static extern IntPtr CreateCursor(IntPtr module, int hotX, int hotY, int width, int height, byte[] and, byte[] xor);
+    [DllImport("user32")] private static extern bool DestroyCursor(IntPtr cursor);
+}

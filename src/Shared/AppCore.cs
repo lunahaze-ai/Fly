@@ -33,6 +33,8 @@ internal interface IShell
     /// <summary>How long ago the mouse or keyboard was used.</summary>
     TimeSpan Idle();
     void Quit();
+    /// <summary>Null where Fly can't share the mouse and keyboard yet.</summary>
+    IInputSystem? Input { get; }
 }
 
 /// <summary>Connects the engine, the clipboard and the panel. The same on every system. Everything here runs on the UI thread.</summary>
@@ -48,6 +50,7 @@ internal sealed class AppCore : IHost, IDisposable
     private readonly Dictionary<Guid, CancellationTokenSource> _sends = [];
     private readonly Dictionary<Guid, (TransferStatus Status, long Since)> _active = [];
     private readonly AppUpdate? _update;
+    private readonly InputLink? _input;
     private volatile bool _panelOpen; // read by network threads
     private int _copiesAtReceive;
 
@@ -80,8 +83,9 @@ internal sealed class AppCore : IHost, IDisposable
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
         _node.CopyStamp = () => _clip.LocalCopies;
         _node.ContentReceived += (c, stamp) => Post(() => _clip.OnContent(c, stamp));
+        if (_shell.Input is { } input) _input = new InputLink(_node, input, Config);
         if (AppUpdate.Create(profile, testFeed) is { } updater)
-            _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null,
+            _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null || _input?.InUse == true,
                 () => _shell.PanelVisible || _clip.LosesCopyOnExit, StartAgain, testFeed is not null, _shell.Idle);
     }
 
@@ -124,6 +128,7 @@ internal sealed class AppCore : IHost, IDisposable
         if (_shell.PanelVisible && _node.Peer is null) FindPeers();
         if (Model.Link != Link) Refresh(); // the other computer went out of reach
         _update?.Tick();
+        Model.InputStatus = _input?.Status;
     }
 
     private void Post(Action a) => _shell.Post(() => { if (!_stop.IsCancellationRequested) a(); });
@@ -140,6 +145,8 @@ internal sealed class AppCore : IHost, IDisposable
     public void OpenPanel() { Prepare(); _shell.OpenPanel(true); }
     /// <summary>For other threads: a second start of the program asks the first one to come forward.</summary>
     public void PostOpen() => Post(OpenPanel);
+    /// <summary>Mouse and keyboard come back to where they belong.</summary>
+    public void EndVisits() { _input?.Source.Return(); _input?.Target.Release(); }
     public void HideWindow() => _shell.HidePanel();
     /// <summary>The shell reports every change, because network threads can't ask a window.</summary>
     public void PanelShown(bool visible) => _panelOpen = visible;
@@ -275,6 +282,7 @@ internal sealed class AppCore : IHost, IDisposable
     public void ConfigChanged()
     {
         _store.SaveConfig(Config);
+        _input?.Apply();
         if (_profile == "default") ApplyAutoStart();
         _shell.ApplyLook();
         Refresh();
@@ -342,6 +350,7 @@ internal sealed class AppCore : IHost, IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        _input?.Dispose();
         _update?.Dispose();
         foreach (var c in _sends.Values) c.Cancel();
         _clip.Dispose();

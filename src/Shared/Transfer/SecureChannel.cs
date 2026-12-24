@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 
 namespace Fly;
 
-internal enum Msg : byte { Confirm = 1, PairAccept, Ping, Pong, Offer, OfferReply, FileStart, Data, FileEnd, BatchEnd, Result, ClipClear, Content }
+internal enum Msg : byte { Confirm = 1, PairAccept, Ping, Pong, Offer, OfferReply, FileStart, Data, FileEnd, BatchEnd, Result, ClipClear, Content, Input, InputRefused, InputBack }
 
 /// <summary>
 /// Encrypted frames over TCP: [uint32 length][AES-256-GCM ciphertext][16-byte tag].
@@ -107,6 +107,12 @@ internal sealed class SecureChannel : IDisposable
             into = into[n..];
         }
     }
+
+    /// <summary>
+    /// Ends the connection when the token is cancelled. Cancelling a read isn't enough: some VPN programs put a layer into
+    /// Windows networking that ignores it, and the read would wait until the other side sends something.
+    /// </summary>
+    public CancellationTokenRegistration CloseOn(CancellationToken ct) => ct.Register(_socket.Dispose);
 
     /// <summary>Lets a final message reach a peer that is still sending, which an immediate close would destroy.</summary>
     public async Task FinishAsync()

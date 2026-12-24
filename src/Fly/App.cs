@@ -12,6 +12,7 @@ internal sealed class App : ApplicationContext, IShell
     private readonly OverlayWindow _overlay;
     private readonly SynchronizationContext _ui;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
+    public IInputSystem? Input { get; } = new WindowsInput();
     private MainWindow? _window; // made when first opened: WPF is not even loaded before that
 
     public App(string profile, bool background, Uri? testFeed = null)
@@ -25,6 +26,7 @@ internal sealed class App : ApplicationContext, IShell
         _overlay.HideRequested += () => Model.ShowOverlay = false;
         _tray.Menu.Opening += (_, _) => BuildMenu();
         BuildMenu(); // an empty menu would refuse to open
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSession;
         _refresh.Tick += (_, _) => { ShowOverlay(); _core.Tick(); };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsSettings;
         _refresh.Start();
@@ -53,6 +55,8 @@ internal sealed class App : ApplicationContext, IShell
     public void OpenPanel(bool activate) => Window().Open(activate);
     public void HidePanel() => _window?.HidePanel();
     private void OnWindowsSettings(object? s, Microsoft.Win32.UserPreferenceChangedEventArgs e) => Post(ApplyLook);
+
+    private void OnSession(object? s, Microsoft.Win32.SessionSwitchEventArgs e) => _core.EndVisits(); // locked, or another user
 
     private void BuildMenu()
     {
@@ -126,6 +130,7 @@ internal sealed class App : ApplicationContext, IShell
     protected override void ExitThreadCore()
     {
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsSettings;
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSession;
         _refresh.Dispose();
         _core.Dispose();
         _window?.Exit();

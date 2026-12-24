@@ -39,6 +39,18 @@ Fly shares the whole clipboard, so Deskflow no longer has to. You can turn off c
 
 Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts them back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
 
+## Mouse and keyboard (trial, Windows only)
+
+Fly can move the mouse and keyboard to the other computer, as Deskflow does. It is off until you turn it on.
+
+1. Quit Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs.
+2. In Settings on both computers, turn on **Share mouse and keyboard** and choose where the other computer is. If it is on the right for one, choose left on the other.
+3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace brings it back at any time.
+
+The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. Settings shows how long a round trip takes.
+
+Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator.
+
 ## Linux
 
 - Needs a 64-bit PC and a desktop with X11 or XWayland, such as Ubuntu (GNOME), KDE Plasma, Cinnamon or Xfce.

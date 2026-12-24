@@ -150,6 +150,7 @@ internal sealed partial class App : Application, IShell
     /// </summary>
     public TimeSpan Idle() => TimeSpan.MaxValue;
 
+    public IInputSystem? Input => null; // Windows only, so far
     public void Quit()
     {
         _window?.Exit();
