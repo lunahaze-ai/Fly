@@ -29,6 +29,7 @@ internal sealed class AppConfig
     public Crossing Crossing { get; set; }
     /// <summary>The ring that shows where the pointer arrived on this computer.</summary>
     public RingSize ArrivalRing { get; set; } = RingSize.Medium;
+    public Effect ArrivalEffect { get; set; }
     /// <summary>Copied files above this size are sent only after a click.</summary>
     public int ClipboardAutoLimitMb { get; set; } = 100;
     /// <summary>The program path that the firewall question was already asked for.</summary>

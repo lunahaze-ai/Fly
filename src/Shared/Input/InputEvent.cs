@@ -105,7 +105,7 @@ internal interface IInputSystem : IDisposable
     /// <summary>Shows for a moment where the pointer is. Doesn't wait.</summary>
     void ShowArrival() { }
     /// <summary>How <see cref="ShowArrival"/> does it.</summary>
-    RingSize Ring { set { } }
+    ArrivalLook Ring { set { } }
     /// <summary>Knows where the pointer is even when it hasn't come from the other computer.</summary>
     bool SeesPointer => true;
     /// <summary>What is in front on the screen at this place. Asked by the hook, so it must be quick.</summary>

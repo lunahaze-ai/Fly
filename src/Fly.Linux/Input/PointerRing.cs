@@ -12,23 +12,23 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
 {
     private long _since;
     private int _shown;
-    private volatile RingSize _size;
+    private volatile ArrivalLook _arrival = new();
     private readonly Task<(int Colour, bool Calm)> _look = Task.Run(Look);
 
-    public void Start(RingSize size)
+    public void Start(ArrivalLook look)
     {
-        _size = size;
+        _arrival = look;
         Interlocked.Exchange(ref _since, Stopwatch.GetTimestamp());
         if (Interlocked.Exchange(ref _shown, 1) == 0) new Thread(() => { try { do Show(); while (Time < 1 && _again); } catch (DllNotFoundException) { } finally { _shown = 0; } }) { IsBackground = true, Name = "Ring" }.Start();
     }
 
-    private bool _again; // in another size, chosen just now
-    private double Time => Stopwatch.GetElapsedTime(Interlocked.Read(ref _since)).TotalMilliseconds / Ripple.Lasts;
+    private bool _again; // as something else, chosen just now
+    private double Time => Stopwatch.GetElapsedTime(Interlocked.Read(ref _since)).TotalMilliseconds / _arrival.Lasts;
 
     private void Show()
     {
         _again = false;
-        var size = _size;
+        var arrival = _arrival;
         var d = X.XOpenDisplay(display);
         if (d == 0) return;
         X.OwnDisplays[d] = true;
@@ -41,12 +41,12 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
             var visual = stackalloc byte[64]; // XVisualInfo, which starts with the visual itself
             bool clear = X.XGetSelectionOwner(d, X.XInternAtom(d, $"_NET_WM_CM_S{number}", 0)) != 0 && XMatchVisualInfo(d, number, 32, 4, visual) != 0;
             var (colour, calm) = _look.Wait(150) ? _look.Result : (Blue, false);
-            if (clear) Soft(d, *(nint*)visual, new(colour, size, calm), size, scale); else Plain(d, number, size, scale);
+            if (clear) Soft(d, *(nint*)visual, new(colour, arrival, calm), arrival, scale); else Plain(d, number, arrival, scale);
         }
         finally { X.OwnDisplays.TryRemove(d, out _); X.XCloseDisplay(d); } // takes the window along
     }
 
-    private void Soft(IntPtr d, nint visual, Ripple ripple, RingSize size, double scale)
+    private void Soft(IntPtr d, nint visual, Ripple ripple, ArrivalLook arrival, double scale)
     {
         int side = ripple.Side(scale);
         var w = Window(d, side, 32, visual);
@@ -55,7 +55,7 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         {
             var gc = XCreateGC(d, w, 0, 0);
             var image = XCreateImage(d, visual, 32, 2, 0, p, (uint)side, (uint)side, 32, 0);
-            Follow(d, w, side, size, () =>
+            Follow(d, w, side, arrival, () =>
             {
                 ripple.Draw(Math.Min(1, Time), scale, pixels);
                 XPutImage(d, w, gc, image, 0, 0, 0, 0, (uint)side, (uint)side);
@@ -64,9 +64,9 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         }
     }
 
-    private void Plain(IntPtr d, int number, RingSize size, double scale)
+    private void Plain(IntPtr d, int number, ArrivalLook arrival, double scale)
     {
-        int side = (int)(size switch { RingSize.Small => 28, RingSize.Large => 64, _ => 40 } * scale);
+        int side = (int)(arrival.Size switch { RingSize.Small => 28, RingSize.Large => 64, _ => 40 } * scale);
         var w = Window(d, side, XDefaultDepth(d, number), XDefaultVisual(d, number));
         // Blue between two white lines, so that it shows on light and on dark.
         nint shape, colours;
@@ -74,7 +74,7 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         XSetWindowBackgroundPixmap(d, w, colours);
         fixed (byte* b = Bits(side, 0)) shape = XCreateBitmapFromData(d, w, b, (uint)side, (uint)side);
         XShapeCombineMask(d, w, 0, 0, 0, shape, 0);
-        Follow(d, w, side, size, () => { });
+        Follow(d, w, side, arrival, () => { });
     }
 
     private nint Window(IntPtr d, int side, int depth, nint visual)
@@ -89,12 +89,12 @@ internal sealed unsafe class PointerRing(string? display, Func<((int X, int Y) A
         return w;
     }
 
-    private void Follow(IntPtr d, nint w, int side, RingSize size, Action draw)
+    private void Follow(IntPtr d, nint w, int side, ArrivalLook arrival, Action draw)
     {
         X.XMapRaised(d, w);
         while (Time < 1)
         {
-            if (_size != size) { _again = true; return; }
+            if (_arrival != arrival) { _again = true; return; }
             var (at, _) = where();
             XMoveWindow(d, w, at.X - side / 2, at.Y - side / 2);
             draw();

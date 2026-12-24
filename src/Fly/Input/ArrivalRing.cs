@@ -12,6 +12,7 @@ internal sealed unsafe class ArrivalRing : Form
 {
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 10 };
     private long _since;
+    private ArrivalLook _look = new();
     private Ripple _ripple;
     private double _scale;
     private int _side;
@@ -25,18 +26,18 @@ internal sealed unsafe class ArrivalRing : Form
         _timer.Tick += (_, _) => Step();
         // Now, because the first arrival, and with it the mouse, shouldn't wait for it.
         _ = Handle;
-        Prepare(RingSize.Medium);
+        Prepare(_look);
         _ripple.Draw(0.5, _scale, new(_pixels, _side * _side));
     }
 
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.Style = unchecked((int)0x80000000); p.ExStyle |= 0x08000000 | 0x80000 | 0x80 | 0x20 | 0x8; return p; } }
 
-    public void Start(RingSize size) { if (size != RingSize.Off && !OverlayWindow.FullScreenApp()) ShowNow(size); }
+    public void Start(ArrivalLook look) { if (look.Size != RingSize.Off && !OverlayWindow.FullScreenApp()) ShowNow(look); }
 
-    internal void ShowNow(RingSize size)
+    internal void ShowNow(ArrivalLook look)
     {
-        Prepare(size);
+        Prepare(_look = look);
         _since = System.Diagnostics.Stopwatch.GetTimestamp();
         Step();
         SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x53); // above everything, without making it active
@@ -45,7 +46,7 @@ internal sealed unsafe class ArrivalRing : Form
 
     private void Step()
     {
-        double t = System.Diagnostics.Stopwatch.GetElapsedTime(_since).TotalMilliseconds / Ripple.Lasts;
+        double t = System.Diagnostics.Stopwatch.GetElapsedTime(_since).TotalMilliseconds / _look.Lasts;
         if (t >= 1) { _timer.Stop(); ShowWindow(Handle, 0); return; }
         _ripple.Draw(t, _scale, new(_pixels, _side * _side));
         GetCursorPos(out var p);
@@ -57,12 +58,12 @@ internal sealed unsafe class ArrivalRing : Form
     }
 
     /// <summary>For the screen that the pointer is on, and as the user wants it now.</summary>
-    private void Prepare(RingSize size)
+    private void Prepare(ArrivalLook look)
     {
         bool strong = SystemInformation.HighContrast;
         int moves = 1;
         SystemParametersInfo(0x1042, 0, &moves, 0); // "Animation effects" in the Windows settings
-        _ripple = new Ripple((strong ? SystemColors.Highlight : SystemTheme.Accent(false)).ToArgb() & 0xFFFFFF, size, moves == 0, strong);
+        _ripple = new Ripple((strong ? SystemColors.Highlight : SystemTheme.Accent(false)).ToArgb() & 0xFFFFFF, look, moves == 0, strong);
         GetCursorPos(out var at);
         double scale = GetDpiForMonitor(MonitorFromPoint(at, 2), 0, out int dpi, out _) == 0 ? dpi / 96.0 : 1;
         _scale = scale;

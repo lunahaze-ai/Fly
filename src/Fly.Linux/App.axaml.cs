@@ -85,7 +85,6 @@ internal sealed partial class App : Application, IShell
         m.Add(new NativeMenuItem(_core.StatusText) { IsEnabled = false });
         m.Add(new NativeMenuItemSeparator());
         Item("Open Fly", _core.OpenPanel);
-        if (_core.Link != Link.Unpaired) { Item("Send files…", _core.PickFiles, _core.Link == Link.Connected); Item("Send folder…", _core.PickFolder, _core.Link == Link.Connected); }
         Item("Open received files", _core.OpenReceiveFolder);
         m.Add(new NativeMenuItemSeparator());
         var share = new NativeMenuItem("Share the clipboard") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = _core.Config.ClipboardSync };
@@ -136,9 +135,6 @@ internal sealed partial class App : Application, IShell
 
     public void Notify(string title, string text, Action? click = null) => _desktop.Notify(title, text, click);
     public void PlayArrival() => Desktop.Play(AppCore.ArrivalTone());
-
-    public async Task<string[]> AskFiles(string title) =>
-        [.. (await Window().During(s => s.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, AllowMultiple = true }))).Select(f => f.TryGetLocalPath()).OfType<string>()];
 
     public async Task<string?> AskFolder(string title, string? start) =>
         (await Window().During(async s => await s.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, SuggestedStartLocation = start is null ? null : await s.TryGetFolderFromPathAsync(start) }))).FirstOrDefault()?.TryGetLocalPath();

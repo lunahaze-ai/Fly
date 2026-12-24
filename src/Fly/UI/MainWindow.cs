@@ -17,10 +17,14 @@ internal sealed class MainWindow : Window
     private readonly MainViewModel _vm;
     private bool _exit, _picking;
     private long _hiddenAt = -1000;
+    private bool _closes; // the click on the tray icon that is under way began with the panel open
+    private readonly System.Windows.Threading.DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private IntPtr _front;
 
     public MainWindow(MainViewModel vm, IHost host)
     {
         _vm = vm;
+        Look = LookAround;
         // Some graphics drivers take over 600 MB just to be loaded. This panel is small enough to draw without them.
         System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         _view.Host = host;
@@ -37,8 +41,42 @@ internal sealed class MainWindow : Window
         SourceInitialized += (_, _) => ApplyTheme();
         SizeChanged += (_, _) => Place();
         Deactivated += (_, _) => { if (!_vm.Stays && !_picking) HidePanel(); };
+        _watch.Tick += (_, _) => Watch();
+        IsVisibleChanged += (_, _) => { _watch.IsEnabled = IsVisible; _front = -1; Look(); };
         ApplyTheme();
     }
+
+    /// <summary>The window in front, whether that is one of Fly's, and whether a mouse button went down outside the panel since the last look.</summary>
+    internal Func<(IntPtr Front, bool Ours, bool Clicked)> Look { get; init; } = null!;
+
+    /// <summary>
+    /// Windows only tells that the panel lost the focus if it ever had it. It may not get it when it opens by itself, and it has
+    /// lost it before pairing is done. So this looks for a click elsewhere, too.
+    /// </summary>
+    private void Watch()
+    {
+        var (front, ours, clicked) = Look();
+        if (_vm.Stays || _picking || ours) { _front = -1; return; }
+        if (clicked || _front != -1 && front != 0 && front != _front) HidePanel();
+        _front = front;
+    }
+
+    private (IntPtr, bool, bool) LookAround()
+    {
+        var front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, out int process);
+        bool down = false;
+        foreach (int button in (int[])[1, 2, 4]) down |= GetAsyncKeyState(button) != 0; // also one that is up again
+        bool outside = GetCursorPos(out var p) && GetWindowRect(new WindowInteropHelper(this).Handle, out var r) && (p.X < r.Left || p.Y < r.Top || p.X >= r.Right || p.Y >= r.Bottom);
+        return (front, process == Environment.ProcessId, down && outside);
+    }
+
+    private struct Area { public int Left, Top, Right, Bottom; }
+    [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] private static extern int GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32")] private static extern bool GetCursorPos(out System.Drawing.Point p);
+    [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out Area r);
 
     public void ApplyTheme()
     {
@@ -58,11 +96,13 @@ internal sealed class MainWindow : Window
         Top = top ? a.Top + Gap : a.Bottom - ActualHeight - Gap;
     }
 
-    /// <summary>A click on the tray icon. The same click has just closed an open panel, so it must not open it again.</summary>
+    /// <summary>The button goes down on the tray icon. That alone may close an open panel, and then the click must not open it again, however long it takes.</summary>
+    public void Press() => _closes = IsVisible || Environment.TickCount64 - _hiddenAt < 300;
+
     public void Toggle()
     {
-        if (IsVisible) HidePanel();
-        else if (Environment.TickCount64 - _hiddenAt > 300) Open(true);
+        if (_closes) HidePanel(); else Open(true);
+        _closes = false;
     }
 
     public void Open(bool activate)

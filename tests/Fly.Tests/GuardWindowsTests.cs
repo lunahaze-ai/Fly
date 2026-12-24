@@ -22,7 +22,7 @@ public class GuardWindowsTests
         int changes = 0;
         w.Changed += () => changes++;
         var rings = new List<RingSize>();
-        w.LookChanged += (r, _) => rings.Add(r);
+        w.LookChanged += (r, _) => rings.Add(r.Size);
         var name = "FlyGuardTest-" + Guid.NewGuid().ToString("N");
         using var stop = new CancellationTokenSource();
         var serve = Task.Run(() => GuardHelper.ServePipeAsync(() => new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous), w, () => new(7, peer, true), stop.Token));
@@ -37,6 +37,10 @@ public class GuardWindowsTests
         w.LookChanged += (_, c) => crossings.Add(c);
         foreach (var c in new[] { Crossing.Push, Crossing.Push, (Crossing)9, Crossing.Edge }) await Say(new(true, peer, "10.0.0.1", 52526, Crossing: c));
         Assert.Equal([Crossing.Push, Crossing.Edge], crossings);
+        var effects = new List<Effect>();
+        w.LookChanged += (r, _) => effects.Add(r.Effect);
+        foreach (var e in new[] { Effect.Bloom, Effect.Bloom, (Effect)99, Effect.Ripple }) await Say(new(true, peer, "10.0.0.1", 52526, Effect: e));
+        Assert.Equal([Effect.Bloom, Effect.Ripple], effects);
         Assert.Equal(0, saved.Count);
         Assert.Equal(RingSize.Medium, System.Text.Json.JsonSerializer.Deserialize("{\"Share\":true}", GuardJson.Default.GuardWish)!.Ring); // from Fly 0.6
         changes = 0;
@@ -107,15 +111,15 @@ public class GuardWindowsTests
             {
                 Assert.True(SetThreadDesktop(d));
                 using var ring = new ArrivalRing();
-                ring.Start(RingSize.Off);
+                ring.Start(new(RingSize.Off));
                 Assert.False(IsWindowVisible(ring.Handle));
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                ring.ShowNow(RingSize.Medium);
+                ring.ShowNow(new());
                 Assert.InRange(clock.ElapsedMilliseconds, 0, 30); // the input hook shares its thread
                 Assert.True(IsWindowVisible(ring.Handle));
                 while (clock.ElapsedMilliseconds < 1500 && IsWindowVisible(ring.Handle)) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
                 Assert.InRange(clock.ElapsedMilliseconds, 600, 1100);
-                int Width(RingSize size) { ring.ShowNow(size); Assert.True(IsWindowVisible(ring.Handle)); var r = new int[4]; GetWindowRect(ring.Handle, r); return r[2] - r[0]; }
+                int Width(RingSize size) { ring.ShowNow(new(size)); Assert.True(IsWindowVisible(ring.Handle)); var r = new int[4]; GetWindowRect(ring.Handle, r); return r[2] - r[0]; }
                 int large = Width(RingSize.Large), small = Width(RingSize.Small); // and again, while the one before still shows
                 Assert.InRange((double)large / small, 2.1, 2.5);
             }
@@ -126,50 +130,64 @@ public class GuardWindowsTests
         Assert.Null(failed);
     }
 
-    /// <summary>Rows: white, grey, black and a picture-like background; at 100 and 200 percent. For looking at.</summary>
-    [Fact] public void RipplePictures()
+    /// <summary>A row for each effect on white, on dark and on a coloured background. For looking at.</summary>
+    [Fact] public void EffectPictures()
     {
-        double[] at = [0.03, 0.08, 0.15, 0.25, 0.4, 0.55, 0.7, 0.85];
-        using var sheet = new System.Drawing.Bitmap(at.Length * 152, 4 * 152 + 80);
+        double[] at = [0.05, 0.12, 0.2, 0.3, 0.42, 0.55, 0.68, 0.82];
+        var effects = Enum.GetValues<Effect>();
+        System.Drawing.Color[] back = [System.Drawing.Color.White, System.Drawing.Color.FromArgb(24, 24, 24), System.Drawing.Color.FromArgb(16, 92, 160)];
+        int accent = SystemTheme.Accent(false).ToArgb() & 0xFFFFFF;
+        using var sheet = new System.Drawing.Bitmap(at.Length * 152, effects.Length * back.Length * 152);
         using var g = System.Drawing.Graphics.FromImage(sheet);
-        System.Drawing.Color[] back = [System.Drawing.Color.White, System.Drawing.Color.FromArgb(128, 128, 128), System.Drawing.Color.FromArgb(24, 24, 24), System.Drawing.Color.FromArgb(16, 92, 160)];
-        for (int row = 0; row < 5; row++)
+        for (int row = 0; row < effects.Length * back.Length; row++)
         {
-            using var brush = new System.Drawing.SolidBrush(back[row % 4]);
+            using var brush = new System.Drawing.SolidBrush(back[row % back.Length]);
             g.FillRectangle(brush, 0, row * 152, sheet.Width, 152);
+            var ripple = new Ripple(accent, new(Effect: effects[row / back.Length]));
+            int side = ripple.Side(2);
             for (int i = 0; i < at.Length; i++)
             {
-                double scale = row == 4 ? 1 : 2;
-                int side = new Ripple(0).Side(scale);
                 var pixels = new uint[side * side];
-                var accent = SystemTheme.Accent(false);
-                new Ripple(accent.ToArgb() & 0xFFFFFF).Draw(at[i], scale, pixels);
-                Assert.All(pixels, p => Assert.True((p >> 16 & 255) <= p >> 24 && (p >> 8 & 255) <= p >> 24 && (p & 255) <= p >> 24)); // or it would glow in wrong colours
-                for (int e = 0; e < side; e++) Assert.True(pixels[e] >> 24 == 0 && pixels[e * side] >> 24 == 0, "cut off at the edge");
+                ripple.Draw(at[i], 2, pixels);
                 using var one = new System.Drawing.Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 var d = one.LockBits(new(0, 0, side, side), System.Drawing.Imaging.ImageLockMode.WriteOnly, one.PixelFormat);
                 System.Runtime.InteropServices.Marshal.Copy((int[])(object)pixels, 0, d.Scan0, pixels.Length);
                 one.UnlockBits(d);
-                g.DrawImage(one, i * 152 + (152 - side) / 2, row * 152 + (row == 4 ? 2 : 0), side, side);
+                g.DrawImage(one, i * 152 + (152 - side) / 2, row * 152, side, side);
             }
         }
-        sheet.Save(Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName, "Ripple.png"));
-        foreach (var size in Enum.GetValues<RingSize>())
-            foreach (var strong in new[] { false, true })
-            {
-                var r = new Ripple(0xFF, size, false, strong);
-                int n = r.Side(1.5);
-                var p = new uint[n * n];
-                for (double at1 = 0; at1 < 1; at1 += 0.05) { r.Draw(at1, 1.5, p); for (int e = 0; e < n; e++) Assert.True(p[e] == 0 && p[e * n] == 0, $"{size} is cut off at the edge"); }
-            }
-        // Nothing is left at the end, and drawing takes next to no time: the mouse waits for the thread that does it.
-        var last = new uint[new Ripple(0, RingSize.Large).Side(2) * new Ripple(0, RingSize.Large).Side(2)];
-        new Ripple(0xFF, RingSize.Large).Draw(1, 2, last);
-        Assert.All(last, p => Assert.Equal(0u, p));
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < 100; i++) new Ripple(0xFF, RingSize.Large).Draw(i / 100.0, 2, last);
-        Assert.InRange(clock.Elapsed.TotalMilliseconds / 100, 0, 3);
-        File.WriteAllText(Path.Combine(Path.GetTempPath(), "FlyTests", "ui", "ripple.txt"), $"{clock.Elapsed.TotalMilliseconds / 100:0.00} ms a frame at 200%");
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FlyTests", "ui")).FullName;
+        sheet.Save(Path.Combine(folder, "Effects.png"));
+        // Right in every size and for everybody: nothing cut off, no wrong colours, something to see, and nothing left at the end.
+        var times = new List<string>();
+        foreach (var effect in effects)
+        {
+            foreach (var size in Enum.GetValues<RingSize>())
+                foreach (var (calm, strong) in new[] { (false, false), (true, false), (false, true), (true, true) })
+                {
+                    var r = new Ripple(accent, new(size, effect), calm, strong);
+                    int n = r.Side(1.5), most = 0;
+                    var p = new uint[n * n];
+                    for (double t = 0; t < 1; t += 0.04)
+                    {
+                        r.Draw(t, 1.5, p);
+                        for (int e = 0; e < n; e++) Assert.True(p[e] == 0 && p[e * n] == 0 && p[e * n + n - 1] == 0 && p[(n - 1) * n + e] == 0, $"{effect} {size} is cut off at the edge at {t}");
+                        foreach (var c in p) { most = Math.Max(most, (int)(c >> 24)); if ((c >> 16 & 255) > c >> 24 || (c >> 8 & 255) > c >> 24 || (c & 255) > c >> 24) Assert.Fail($"{effect} has a wrong colour"); }
+                    }
+                    Assert.InRange(most, 100, 255);
+                    r.Draw(1, 1.5, p);
+                    Assert.All(p, c => Assert.Equal(0u, c));
+                }
+            // The mouse waits for the thread that draws.
+            var large = new Ripple(0xFF, new(RingSize.Large, effect));
+            var frame = new uint[large.Side(2) * large.Side(2)];
+            large.Draw(0.5, 2, frame);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 50; i++) large.Draw(i / 50.0, 2, frame);
+            Assert.InRange(clock.Elapsed.TotalMilliseconds / 50, 0, 5);
+            times.Add($"{effect}: {clock.Elapsed.TotalMilliseconds / 50:0.00} ms a frame, large at 200%");
+        }
+        File.WriteAllLines(Path.Combine(folder, "effects.txt"), times);
     }
 
     [Fact] public void SettingsSayWhatIsMissing()

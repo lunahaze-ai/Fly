@@ -83,8 +83,8 @@ internal abstract class LinuxInput : IInputSystem
 
     private PointerRing? _ring;
     /// <param name="display">The X server to draw on.</param>
-    protected void ShowRing(string? display) { if (Ring != RingSize.Off) (_ring ??= new PointerRing(display, () => (Position, Screens))).Start(Ring); }
-    public RingSize Ring { get; set; } = RingSize.Medium;
+    protected void ShowRing(string? display) { if (Ring.Size != RingSize.Off) (_ring ??= new PointerRing(display, () => (Position, Screens))).Start(Ring); }
+    public ArrivalLook Ring { get; set; } = new();
     public virtual bool SeesPointer => true;
     public virtual InFront Front(int x, int y) => InFront.Windows; // Wayland doesn't tell
     public abstract void ShowArrival();

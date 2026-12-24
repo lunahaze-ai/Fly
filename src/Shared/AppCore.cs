@@ -21,7 +21,6 @@ internal interface IShell
     /// <summary>A silent notification.</summary>
     void Notify(string title, string text, Action? click = null);
     void PlayArrival();
-    Task<string[]> AskFiles(string title);
     Task<string?> AskFolder(string title, string? start = null);
     void OpenFolder(string path);
     void Reveal(string path);
@@ -288,7 +287,7 @@ internal sealed class AppCore : IHost, IDisposable
     {
         bool ok = await Task.Run(() => _shell.AllowFirewall(Config));
         if (ok) SkipFirewall();
-        else _shell.Notify($"{_shell.FirewallName} wasn't changed", "You can allow Fly later, under Network options in Settings.", OpenPanel);
+        else _shell.Notify($"{_shell.FirewallName} wasn't changed", "You can allow Fly later, under Connection in Settings.", OpenPanel);
     }
 
     public void SkipFirewall()
@@ -365,16 +364,6 @@ internal sealed class AppCore : IHost, IDisposable
         if (_clip.Held is { } held) _store.SaveHeld(held);
         Process.Start(new ProcessStartInfo(Platform.Program, $"--wait --profile {_profile}{(open ? "" : " --background")}{(_testFeed is null ? "" : $" --update-from {_testFeed}")}"))?.Dispose();
         _shell.Quit();
-    }
-
-    public async void PickFiles()
-    {
-        if (await _shell.AskFiles($"Send to {PeerName}") is { Length: > 0 } files) Send(files);
-    }
-
-    public async void PickFolder()
-    {
-        if (await _shell.AskFolder($"Send a folder to {PeerName}") is { } folder) Send([folder]);
     }
 
     public async void PickReceiveFolder()

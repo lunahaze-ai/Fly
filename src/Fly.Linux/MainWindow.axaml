@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:Fly" x:Class="Fly.MainWindow" x:ClassModifier="internal" x:DataType="l:MainViewModel"
-        Title="Fly" Icon="avares://Fly/Assets/fly.png" Width="340" SizeToContent="Height" WindowDecorations="None" CanResize="False" ShowInTaskbar="False" Topmost="True" Background="Transparent" TransparencyLevelHint="Transparent" FontSize="14">
+        Title="Fly" Icon="avares://Fly/Assets/fly.png" Width="316" SizeToContent="Height" WindowDecorations="None" CanResize="False" ShowInTaskbar="False" Topmost="True" Background="Transparent" TransparencyLevelHint="Transparent" FontSize="13">
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -10,28 +10,35 @@
                     <SolidColorBrush x:Key="Bg" Color="#2B2B2B" /><SolidColorBrush x:Key="Line" Color="#454545" /><SolidColorBrush x:Key="Soft" Color="#3D3D3D" /><SolidColorBrush x:Key="Text" Color="#FFFFFF" /><SolidColorBrush x:Key="Text2" Color="#C8C8C8" /><SolidColorBrush x:Key="Danger" Color="#FF99A4" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <x:Double x:Key="ControlContentThemeFontSize">13</x:Double>
             <l:ShowWhen x:Key="Show" />
             <StreamGeometry x:Key="Close">M4,4 L12,12 M12,4 L4,12</StreamGeometry>
             <StreamGeometry x:Key="Sliders">M2,5 L9,5 M13,5 L14,5 M9,5 A2,2 0 1 1 13,5 A2,2 0 1 1 9,5 M2,11 L3,11 M7,11 L14,11 M3,11 A2,2 0 1 1 7,11 A2,2 0 1 1 3,11</StreamGeometry>
             <StreamGeometry x:Key="BackArrow">M13,8 L3,8 M7,4 L3,8 L7,12</StreamGeometry>
             <StreamGeometry x:Key="Folder">M2,4 L2,12.5 L14,12.5 L14,5.5 L8,5.5 L6.5,3.5 L2,3.5 Z</StreamGeometry>
+            <StreamGeometry x:Key="Next">M6,4 L10,8 L6,12</StreamGeometry>
+            <StreamGeometry x:Key="Mouse">M8,1.5 A4,4 0 0 1 12,5.5 L12,10.5 A4,4 0 0 1 4,10.5 L4,5.5 A4,4 0 0 1 8,1.5 M8,4.5 L8,7</StreamGeometry>
+            <StreamGeometry x:Key="Copies">M5.5,2 L13,2 L13,11 L5.5,11 Z M10.5,11 L10.5,14 L3,14 L3,5 L5.5,5</StreamGeometry>
+            <StreamGeometry x:Key="Power">M8,2 L8,7.5 M5,3.8 A5.5,5.5 0 1 0 11,3.8</StreamGeometry>
+            <StreamGeometry x:Key="Link">M7,5 L5,5 A3,3 0 0 0 5,11 L7,11 M9,5 L11,5 A3,3 0 0 1 11,11 L9,11 M6,8 L10,8</StreamGeometry>
             <StreamGeometry x:Key="Computer">M2,3 L14,3 L14,10.5 L2,10.5 Z M5,13 L11,13 M8,10.5 L8,13</StreamGeometry>
         </ResourceDictionary>
     </Window.Resources>
     <Window.Styles>
         <Style Selector="TextBlock"><Setter Property="Foreground" Value="{DynamicResource Text}" /><Setter Property="TextWrapping" Value="Wrap" /></Style>
         <Style Selector="TextBlock.strong"><Setter Property="FontWeight" Value="SemiBold" /></Style>
-        <Style Selector="TextBlock.caption"><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource Text2}" /></Style>
-        <Style Selector="TextBlock.danger"><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource Danger}" /></Style>
+        <Style Selector="TextBlock.caption"><Setter Property="FontSize" Value="11.5" /><Setter Property="Foreground" Value="{DynamicResource Text2}" /></Style>
+        <Style Selector="TextBlock.danger"><Setter Property="FontSize" Value="11.5" /><Setter Property="Foreground" Value="{DynamicResource Danger}" /></Style>
         <Style Selector="TextBlock.line"><Setter Property="TextWrapping" Value="NoWrap" /><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
-        <Style Selector="Button"><Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="12,4" /><Setter Property="CornerRadius" Value="6" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+        <Style Selector="Button"><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="12,3" /><Setter Property="CornerRadius" Value="6" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
         <Style Selector="Button:not(.accent)"><Setter Property="Background" Value="{DynamicResource Soft}" /></Style>
         <Style Selector="Button.plain"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="8,4" /></Style>
-        <Style Selector="Button.icon"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="8" /><Setter Property="Width" Value="32" /></Style>
+        <Style Selector="Button.icon"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="8,6" /><Setter Property="Width" Value="32" /></Style>
+        <Style Selector="Button.part"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="8,6" /><Setter Property="MinHeight" Value="48" /><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
         <Style Selector="Path.icon"><Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /><Setter Property="Stroke" Value="{DynamicResource Text}" /><Setter Property="StrokeThickness" Value="1.3" /><Setter Property="StrokeJoin" Value="Round" /><Setter Property="StrokeLineCap" Value="Round" /></Style>
         <Style Selector="ToggleSwitch"><Setter Property="OnContent" Value="" /><Setter Property="OffContent" Value="" /><Setter Property="MinWidth" Value="0" /><Setter Property="DockPanel.Dock" Value="Right" /></Style>
-        <Style Selector="ComboBox"><Setter Property="MinHeight" Value="32" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
-        <Style Selector="DockPanel.row"><Setter Property="MinHeight" Value="42" /></Style>
+        <Style Selector="ComboBox"><Setter Property="MinHeight" Value="28" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+        <Style Selector="DockPanel.row"><Setter Property="MinHeight" Value="38" /></Style>
         <Style Selector="DockPanel.row > TextBlock"><Setter Property="VerticalAlignment" Value="Center" /></Style>
         <Style Selector="DockPanel.row > StackPanel"><Setter Property="VerticalAlignment" Value="Center" /></Style>
     </Window.Styles>
@@ -43,7 +50,8 @@
                 <StackPanel IsVisible="{Binding !Inner}">
                     <DockPanel Margin="16,10,8,6">
                         <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding Hide}" AutomationProperties.Name="Close"><Path Classes="icon" Data="{StaticResource Close}" /></Button>
-                        <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenSettings}" AutomationProperties.Name="Settings"><Path Classes="icon" Data="{StaticResource Sliders}" /></Button>
+                        <Button x:Name="SettingsButton" DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenSettings}" AutomationProperties.Name="Settings"><Path Classes="icon" Data="{StaticResource Sliders}" /></Button>
+                        <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenReceiveFolder}" AutomationProperties.Name="Open received files" ToolTip.Tip="Open received files" IsVisible="{Binding Paired}"><Path Classes="icon" Data="{StaticResource Folder}" /></Button>
                         <StackPanel VerticalAlignment="Center"><TextBlock Classes="strong line" Text="{Binding Heading}" /><TextBlock Classes="caption" Text="{Binding Status}" AutomationProperties.LiveSetting="Polite" /></StackPanel>
                     </DockPanel>
                     <TextBlock Classes="danger" Text="{Binding Problem}" Margin="16,2,16,8" IsVisible="{Binding Problem, Converter={StaticResource Show}}" />
@@ -54,7 +62,7 @@
                     </DockPanel>
 
                     <!-- Paired -->
-                    <StackPanel IsVisible="{Binding Paired}">
+                    <StackPanel Margin="0,0,0,8" IsVisible="{Binding Paired}">
                         <DockPanel Margin="16,0,8,0" ToolTip.Tip="Ctrl+C here, Ctrl+V on the other computer"><ToggleSwitch IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" /><TextBlock Text="Share the clipboard" VerticalAlignment="Center" /></DockPanel>
                         <TextBlock Classes="caption" Text="{Binding InputTrouble, StringFormat='Mouse and keyboard: {0}'}" Margin="16,2,16,6" IsVisible="{Binding InputTrouble, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" />
                         <DockPanel Margin="16,6,8,4" IsVisible="{Binding PendingTitle, Converter={StaticResource Show}}">
@@ -70,12 +78,6 @@
                                 </DockPanel>
                             </DataTemplate></ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="8,6">
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenReceiveFolder}" AutomationProperties.Name="Open received files" ToolTip.Tip="Open received files"><Path Classes="icon" Data="{StaticResource Folder}" /></Button>
-                                <StackPanel Orientation="Horizontal" IsEnabled="{Binding ShowSend}"><Button Classes="plain" Content="Send files…" Command="{Binding PickFiles}" ToolTip.Tip="Ctrl+O" /><Button Classes="plain" Content="Send folder…" Command="{Binding PickFolder}" ToolTip.Tip="Ctrl+Shift+O" /></StackPanel>
-                            </DockPanel>
-                        </Border>
                     </StackPanel>
 
                     <!-- Not paired -->
@@ -100,33 +102,53 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Settings -->
+                <!-- Settings: an overview, and one short page for each part -->
                 <StackPanel IsVisible="{Binding Inner}">
-                    <DockPanel Margin="8,8,8,4"><Button Classes="icon" Command="{Binding Back}" AutomationProperties.Name="Back"><Path Classes="icon" Data="{StaticResource BackArrow}" /></Button><TextBlock Classes="strong" Text="Settings" VerticalAlignment="Center" Margin="6,0" /></DockPanel>
-                    <ScrollViewer x:Name="SettingsScroll" MaxHeight="480">
-                        <StackPanel Margin="16,0,16,12">
-                            <DockPanel Classes="row" IsVisible="{Binding Paired}"><Button DockPanel.Dock="Right" Content="Unpair" Margin="12,0,0,0" Command="{Binding AskRemove}" /><StackPanel><TextBlock Classes="line" Text="{Binding Peer}" /><TextBlock Classes="caption" Text="Paired and encrypted" /></StackPanel></DockPanel>
-                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" IsVisible="{Binding Paired}" />
-                            <DockPanel Classes="row" ToolTip.Tip="Move the pointer over the screen edge to use the other computer. It can use this one, too."><ToggleSwitch IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard, a trial" /><TextBlock Text="Share mouse and keyboard (trial)" /></DockPanel>
-                            <StackPanel IsVisible="{Binding ShareInput}">
-                                <DockPanel Classes="row"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeerSide}" AutomationProperties.Name="Where the other computer is"><ComboBoxItem Content="On the left" /><ComboBoxItem Content="On the right" /><ComboBoxItem Content="Above" /><ComboBoxItem Content="Below" /></ComboBox><TextBlock Text="Other computer" /></DockPanel>
-                                <DockPanel Classes="row" ToolTip.Tip="A push means: keep moving against the edge for a moment."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Crossings}" SelectedIndex="{Binding Crossing}" AutomationProperties.Name="How the pointer crosses the edge" /><TextBlock Text="Cross the edge" /></DockPanel>
-                                <DockPanel Classes="row" ToolTip.Tip="Opens around the pointer when it comes to this computer."><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding ArrivalRing}" AutomationProperties.Name="Ring where the pointer arrives"><ComboBoxItem Content="Off" /><ComboBoxItem Content="Small" /><ComboBoxItem Content="Medium" /><ComboBoxItem Content="Large" /></ComboBox><TextBlock Text="Arrival ring" /></DockPanel>
-                                <TextBlock Classes="caption" Text="{Binding InputStatus}" Margin="0,0,0,8" />
+                    <DockPanel Margin="8,8,8,4">
+                        <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding Hide}" AutomationProperties.Name="Close"><Path Classes="icon" Data="{StaticResource Close}" /></Button>
+                        <Button x:Name="BackButton" Classes="icon" Command="{Binding Back}" AutomationProperties.Name="Back"><Path Classes="icon" Data="{StaticResource BackArrow}" /></Button>
+                        <TextBlock Classes="strong" Text="{Binding PageTitle}" VerticalAlignment="Center" Margin="6,0" />
+                    </DockPanel>
+                    <ScrollViewer x:Name="SettingsScroll" MaxHeight="440">
+                        <StackPanel Margin="0,0,0,12">
+                            <StackPanel x:Name="Parts" Margin="8,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=1}">
+                                <Button Classes="part" Command="{Binding OpenMouse}" AutomationProperties.Name="Mouse and keyboard" AutomationProperties.HelpText="{Binding MouseSummary}"><DockPanel><Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource Next}" Margin="8,0,0,0" /><Path Classes="icon" Data="{StaticResource Mouse}" Margin="2,0,12,0" /><StackPanel><TextBlock Classes="line" Text="Mouse and keyboard" /><TextBlock Classes="caption line" Text="{Binding MouseSummary}" /></StackPanel></DockPanel></Button>
+                                <Button Classes="part" Command="{Binding OpenFiles}" AutomationProperties.Name="Copies and files" AutomationProperties.HelpText="{Binding FilesSummary}"><DockPanel><Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource Next}" Margin="8,0,0,0" /><Path Classes="icon" Data="{StaticResource Copies}" Margin="2,0,12,0" /><StackPanel><TextBlock Classes="line" Text="Copies and files" /><TextBlock Classes="caption line" Text="{Binding FilesSummary}" /></StackPanel></DockPanel></Button>
+                                <Button Classes="part" Command="{Binding OpenStart}" AutomationProperties.Name="Start and updates" AutomationProperties.HelpText="{Binding StartSummary}"><DockPanel><Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource Next}" Margin="8,0,0,0" /><Path Classes="icon" Data="{StaticResource Power}" Margin="2,0,12,0" /><StackPanel><TextBlock Classes="line" Text="Start and updates" /><TextBlock Classes="caption line" Text="{Binding StartSummary}" /></StackPanel></DockPanel></Button>
+                                <Button Classes="part" Command="{Binding OpenConnection}" AutomationProperties.Name="Connection" AutomationProperties.HelpText="{Binding ConnectionSummary}"><DockPanel><Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource Next}" Margin="8,0,0,0" /><Path Classes="icon" Data="{StaticResource Link}" Margin="2,0,12,0" /><StackPanel><TextBlock Classes="line" Text="Connection" /><TextBlock Classes="caption line" Text="{Binding ConnectionSummary}" /></StackPanel></DockPanel></Button>
                             </StackPanel>
-                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" />
-                            <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>
-                            <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Change" Margin="12,0,0,0" Command="{Binding PickReceiveFolder}" AutomationProperties.Name="Change where files are saved" /><StackPanel><TextBlock Text="Save files to" /><TextBlock Classes="caption line" Text="{Binding ReceiveFolder}" ToolTip.Tip="{Binding ReceiveFolder}" /></StackPanel></DockPanel>
-                            <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding ArrivalSound}" AutomationProperties.Name="Sound when files arrive" /><TextBlock Text="Sound when files arrive" /></DockPanel>
-                            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" />
-                            <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start when you log in" /><TextBlock Text="Start when you log in" /></DockPanel>
-                            <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding AutoUpdate}" AutomationProperties.Name="Update automatically" /><TextBlock Text="Update automatically" /></DockPanel>
-                            <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="{Binding UpdateButton}" Margin="12,0,0,0" Command="{Binding UpdateNow}" IsVisible="{Binding UpdateButton, Converter={StaticResource Show}}" /><StackPanel><TextBlock Text="{Binding Version}" /><TextBlock Classes="caption" Text="{Binding UpdateText}" IsVisible="{Binding UpdateText, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" /></StackPanel></DockPanel>
-                            <Button Classes="plain" HorizontalAlignment="Left" Margin="-8,2,0,0" Content="Network options" Command="{Binding ShowNetwork}" IsVisible="{Binding !Network}" />
-                            <StackPanel IsVisible="{Binding Network}">
+                            <StackPanel Margin="16,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=2}">
+                                <DockPanel Classes="row" ToolTip.Tip="A trial. Move the pointer over the screen edge to use the other computer. It can use this one, too."><ToggleSwitch IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard, a trial" /><TextBlock Text="Share mouse and keyboard" /></DockPanel>
+                                <StackPanel IsVisible="{Binding ShareInput}">
+                                    <TextBlock Classes="caption" Text="{Binding InputLine}" ToolTip.Tip="{Binding InputStatus}" Margin="0,0,0,4" />
+                                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                    <DockPanel Classes="row"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeerSide}" AutomationProperties.Name="Where the other computer is"><ComboBoxItem Content="On the left" /><ComboBoxItem Content="On the right" /><ComboBoxItem Content="Above" /><ComboBoxItem Content="Below" /></ComboBox><TextBlock Text="Other computer" /></DockPanel>
+                                    <DockPanel Classes="row" ToolTip.Tip="A push means: keep moving against the edge for a moment."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Crossings}" SelectedIndex="{Binding Crossing}" AutomationProperties.Name="How the pointer crosses the edge" /><TextBlock Text="Cross the edge" /></DockPanel>
+                                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                    <DockPanel Classes="row" ToolTip.Tip="Shows for a moment around the pointer when it comes to this computer."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Effects}" SelectedIndex="{Binding Effect}" AutomationProperties.Name="What shows where the pointer arrives" /><TextBlock Text="Arrival effect" /></DockPanel>
+                                    <DockPanel Classes="row" IsVisible="{Binding HasEffect}"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding EffectSize}" AutomationProperties.Name="Size of the arrival effect"><ComboBoxItem Content="Small" /><ComboBoxItem Content="Medium" /><ComboBoxItem Content="Large" /></ComboBox><TextBlock Text="Effect size" /></DockPanel>
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Margin="16,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=3}">
+                                <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>
+                                <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Change" Margin="12,0,0,0" Command="{Binding PickReceiveFolder}" AutomationProperties.Name="Change where files are saved" /><StackPanel><TextBlock Text="Save files to" /><TextBlock Classes="caption line" Text="{Binding ReceiveFolder}" ToolTip.Tip="{Binding ReceiveFolder}" /></StackPanel></DockPanel>
+                                <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding ArrivalSound}" AutomationProperties.Name="Sound when files arrive" /><TextBlock Text="Sound when files arrive" /></DockPanel>
+                            </StackPanel>
+                            <StackPanel Margin="16,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=4}">
+                                <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start when you log in" /><TextBlock Text="Start when you log in" /></DockPanel>
+                                <DockPanel Classes="row"><ToggleSwitch IsChecked="{Binding AutoUpdate}" AutomationProperties.Name="Update automatically" /><TextBlock Text="Update automatically" /></DockPanel>
+                                <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="{Binding UpdateButton}" Margin="12,0,0,0" Command="{Binding UpdateNow}" IsVisible="{Binding UpdateButton, Converter={StaticResource Show}}" /><StackPanel><TextBlock Text="{Binding Version}" /><TextBlock Classes="caption" Text="{Binding UpdateText}" IsVisible="{Binding UpdateText, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" /></StackPanel></DockPanel>
+                            </StackPanel>
+                            <StackPanel Margin="16,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=5}">
+                                <StackPanel IsVisible="{Binding Paired}">
+                                    <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Unpair" Margin="12,0,0,0" Command="{Binding AskRemove}" /><StackPanel><TextBlock Classes="line" Text="{Binding Peer}" /><TextBlock Classes="caption" Text="Paired and encrypted" /></StackPanel></DockPanel>
+                                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                </StackPanel>
                                 <DockPanel Classes="row"><Button DockPanel.Dock="Right" Content="Allow" Command="{Binding AllowFirewall}" AutomationProperties.Name="Allow through the firewall" /><TextBlock Text="Firewall (ufw)" /></DockPanel>
-                                <DockPanel Classes="row"><TextBox DockPanel.Dock="Right" Width="80" VerticalAlignment="Center" Text="{Binding TransferPort}" MaxLength="5" AutomationProperties.Name="Transfer port" /><TextBlock Text="Transfer port" /></DockPanel>
-                                <DockPanel Classes="row"><TextBox DockPanel.Dock="Right" Width="80" VerticalAlignment="Center" Text="{Binding DiscoveryPort}" MaxLength="5" AutomationProperties.Name="Discovery port" /><StackPanel><TextBlock Text="Discovery port" /><TextBlock Classes="caption" Text="Same on both computers" /></StackPanel></DockPanel>
+                                <DockPanel Classes="row"><TextBox DockPanel.Dock="Right" Width="72" VerticalAlignment="Center" Text="{Binding TransferPort}" MaxLength="5" AutomationProperties.Name="Transfer port" /><TextBlock Text="Transfer port" /></DockPanel>
+                                <DockPanel Classes="row"><TextBox DockPanel.Dock="Right" Width="72" VerticalAlignment="Center" Text="{Binding DiscoveryPort}" MaxLength="5" AutomationProperties.Name="Discovery port" /><StackPanel><TextBlock Text="Discovery port" /><TextBlock Classes="caption" Text="Same on both computers" /></StackPanel></DockPanel>
                                 <TextBlock Classes="danger" Text="{Binding PortError}" Margin="0,4" IsVisible="{Binding PortError, Converter={StaticResource Show}}" />
                                 <Button HorizontalAlignment="Right" Margin="0,4,0,0" Content="Apply and restart" Command="{Binding ApplyPorts}" IsVisible="{Binding PortsChanged}" />
                             </StackPanel>

@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace Fly;
 
 /// <summary>What the user's Fly tells the guard. Any program can send this, so it can only say where the other computer may be, stop or allow sharing with it, and choose the ring and how the pointer goes back.</summary>
-internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false, RingSize Ring = RingSize.Medium, Crossing Crossing = Crossing.Edge);
+internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false, RingSize Ring = RingSize.Medium, Crossing Crossing = Crossing.Edge, Effect Effect = Effect.Ripple);
 internal sealed record GuardState(int Version, Guid Peer, bool Connected);
 
 [JsonSerializable(typeof(GuardWish)), JsonSerializable(typeof(GuardState))]
@@ -42,16 +42,17 @@ internal static class GuardStore
         k?.SetValue("Address", address.ToString());
     }
 
-    public static (RingSize Ring, Crossing Crossing) LoadLook()
+    public static (ArrivalLook Ring, Crossing Crossing) LoadLook()
     {
         using var k = Registry.LocalMachine.OpenSubKey(Path);
-        return (k?.GetValue("Ring") is int r && Enum.IsDefined((RingSize)r) ? (RingSize)r : RingSize.Medium, k?.GetValue("Crossing") is int c && Enum.IsDefined((Crossing)c) ? (Crossing)c : Crossing.Edge);
+        return (new(k?.GetValue("Ring") is int r && Enum.IsDefined((RingSize)r) ? (RingSize)r : RingSize.Medium, k?.GetValue("Effect") is int e && Enum.IsDefined((Effect)e) ? (Effect)e : Effect.Ripple), k?.GetValue("Crossing") is int c && Enum.IsDefined((Crossing)c) ? (Crossing)c : Crossing.Edge);
     }
 
-    public static void SaveLook(RingSize ring, Crossing crossing)
+    public static void SaveLook(ArrivalLook ring, Crossing crossing)
     {
         using var k = Registry.LocalMachine.OpenSubKey(Path, true);
-        k?.SetValue("Ring", (int)ring);
+        k?.SetValue("Ring", (int)ring.Size);
+        k?.SetValue("Effect", (int)ring.Effect);
         k?.SetValue("Crossing", (int)crossing);
     }
 
@@ -162,9 +163,9 @@ internal sealed class GuardWishes(Guid peer, bool share, IPEndPoint? address, Ac
 {
     private readonly Lock _lock = new();
     private bool _paused;
-    private (RingSize, Crossing)? _look;
+    private (ArrivalLook, Crossing)? _look;
     public event Action? Changed;
-    public event Action<RingSize, Crossing>? LookChanged;
+    public event Action<ArrivalLook, Crossing>? LookChanged;
     public bool Share { get { lock (_lock) return share && !_paused; } }
     public IPEndPoint? Address { get { lock (_lock) return address; } }
 
@@ -174,7 +175,8 @@ internal sealed class GuardWishes(Guid peer, bool share, IPEndPoint? address, Ac
         {
             // Paired with another computer or with none, or Fly was closed: rest, but remember nothing.
             bool pause = w.Quit || w.Peer != peer;
-            if (!pause && (w.Ring, w.Crossing) != _look && Enum.IsDefined(w.Ring) && Enum.IsDefined(w.Crossing)) { _look = (w.Ring, w.Crossing); LookChanged?.Invoke(w.Ring, w.Crossing); }
+            var look = (new ArrivalLook(w.Ring, w.Effect), w.Crossing);
+            if (!pause && look != _look && Enum.IsDefined(w.Ring) && Enum.IsDefined(w.Effect) && Enum.IsDefined(w.Crossing)) { _look = look; LookChanged?.Invoke(look.Item1, look.Crossing); }
             bool same = pause == _paused;
             _paused = pause;
             if (!pause && IPAddress.TryParse(w.Ip, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && w.Port is > 0 and < 65536)

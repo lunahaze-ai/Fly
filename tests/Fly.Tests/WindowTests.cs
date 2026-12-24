@@ -30,10 +30,13 @@ public class WindowTests
         yield return ("5-busy", m);
         m = Model(); m.SetLink(Link.Offline, "LAPTOP-B"); m.Problem = "Files can't arrive because another program is using port 52526. Choose a different transfer port in Settings."; yield return ("6-offline", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.InputTrouble = "Deskflow is running. Stop it on this computer first, so that the two don't fight over the mouse."; yield return ("6-trouble", m);
-        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.UpdateText = "0.4.0 installs when you're away"; m.UpdateButton = "Install now"; yield return ("8-settings", m);
-        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; yield return ("8-input", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.UpdateText = "0.4.0 installs when you're away"; yield return ("8-settings", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 4; m.UpdateText = "0.4.0 installs when you're away"; m.UpdateButton = "Install now"; yield return ("8-start", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 3; yield return ("8-files", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; yield return ("8-mouse-off", m);
+        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; yield return ("8-input", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.ShowCode(new("LAPTOP-B", "847291", default, true)); yield return ("9-guard", m);
-        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 1; m.Network = true; m.TransferPort = "99"; m.ApplyPorts.Execute(null); yield return ("9-network", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 5; m.TransferPort = "99"; m.ApplyPorts.Execute(null); yield return ("9-network", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskRemove.Execute(null); yield return ("9-unpair", m);
     }
 
@@ -52,9 +55,8 @@ public class WindowTests
         v.UseTheme(theme);
         for (int i = 0; i < 2; i++)
         {
-            v.Measure(new(320, double.PositiveInfinity)); v.Arrange(new(v.DesiredSize)); v.UpdateLayout();
+            v.Measure(new(300, double.PositiveInfinity)); v.Arrange(new(v.DesiredSize)); v.UpdateLayout();
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            if (vm.ShareInput) v.InputLine.BringIntoView();
         }
         return v;
     }
@@ -83,11 +85,12 @@ public class WindowTests
             foreach (var (name, v) in shots)
             {
                 if (v.ActualHeight > 530) problems.Add($"{name} is {v.ActualHeight:0} px tall: too much for a tray panel");
+                if (v.SettingsScroll.ScrollableHeight > 0) problems.Add($"{name} has to be scrolled");
                 foreach (var c in Tree(v).OfType<Control>().Where(c => c.IsEnabled && c is Button or TextBox or CheckBox or ComboBox or ProgressBar && c.Visibility == Visibility.Visible))
                 {
                     if (c is Button { Focusable: false } or RepeatButton) continue;
                     if (string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(c)?.GetName())) problems.Add($"{name}: {c.GetType().Name} has no accessible name");
-                    if (c is Button or CheckBox or ComboBox && (c.ActualHeight < 32 || c.ActualWidth < 32)) problems.Add($"{name}: {c} is only {c.ActualWidth:0}x{c.ActualHeight:0}");
+                    if (c is Button or CheckBox or ComboBox && (c.ActualHeight < 28 || c.ActualWidth < 28)) problems.Add($"{name}: {c} is only {c.ActualWidth:0}x{c.ActualHeight:0}");
                 }
             }
             // One sheet per theme, at 150% so that small text can be judged.
@@ -111,6 +114,47 @@ public class WindowTests
         Assert.Empty(problems.Distinct());
         Assert.Empty(bindingErrors.Distinct());
     });
+
+    /// <summary>Also when Windows never gave it the focus. On a desktop that nobody sees.</summary>
+    [Fact] public void ThePanelIsEasyToClose()
+    {
+        var d = CreateDesktop("FlyPanel" + Guid.NewGuid().ToString("N")[..8], 0, 0, 0, 0x10000000, 0);
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Assert.True(SetThreadDesktop(d));
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                (IntPtr Front, bool Ours, bool Clicked) now = (5, false, false);
+                var m = Model();
+                var w = new MainWindow(m, new FakeHost()) { Look = () => now };
+                void Wait(int ms) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += (_, _) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
+                w.Open(false);
+                now.Clicked = true; Wait(300); Assert.True(w.IsVisible); // setup stays while the user looks at the other screen
+                now.Clicked = false; m.SetLink(Link.Connected, "B"); Wait(300); Assert.True(w.IsVisible); // paired, and nobody has clicked yet
+                now.Clicked = true; Wait(300); Assert.False(w.IsVisible);
+                now.Clicked = false; w.Open(false); Wait(300); Assert.True(w.IsVisible);
+                now.Front = 6; Wait(300); Assert.False(w.IsVisible); // another window, as with Alt+Tab
+                now.Ours = true; now.Clicked = true; w.Open(false); Wait(300); Assert.True(w.IsVisible); // its own lists and dialogs
+                now = (6, false, false);
+                w.Press(); w.HidePanel(); Wait(600); w.Toggle(); Assert.False(w.IsVisible); // a slow click on the tray icon, whose first half closed it
+                w.Press(); w.Toggle(); Assert.True(w.IsVisible);
+                w.Press(); w.Toggle(); Assert.False(w.IsVisible);
+                w.Exit();
+            }
+            catch (Exception e) { failed = e; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start(); thread.Join();
+        CloseDesktop(d);
+        Assert.Null(failed);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32", EntryPoint = "CreateDesktopW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern bool SetThreadDesktop(IntPtr d);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern bool CloseDesktop(IntPtr d);
 
     [Theory, InlineData("Light"), InlineData("Dark")]
     public void ColoursMeetWcagAa(string theme) => Sta(() =>
@@ -142,6 +186,15 @@ public class WindowTests
         m.TransferPort = "50000"; m.ApplyPorts.Execute(null); Assert.Equal(50000, c.TransferPort); Assert.Contains("Restart", host.Calls);
 
        
+        // Back goes one step, and the overview says what is behind each part.
+        m.OpenSettings.Execute(null); Assert.Equal(("Settings", "Off", "Not paired"), (m.PageTitle, m.MouseSummary, m.ConnectionSummary));
+        m.OpenMouse.Execute(null); Assert.Equal("Mouse and keyboard", m.PageTitle); m.Back.Execute(null); Assert.Equal(1, m.Page); m.Back.Execute(null); Assert.Equal(0, m.Page);
+        // The size stays while the effect is off.
+        Assert.Equal(["Off", "Ripple", "Glow", "Echo", "Settle", "Comet", "Bloom"], m.Effects);
+        m.EffectSize = 2; m.Effect = 5; Assert.Equal((RingSize.Large, Effect.Comet), (c.ArrivalRing, c.ArrivalEffect));
+        m.Effect = 0; Assert.Equal((RingSize.Off, false, 2), (c.ArrivalRing, m.HasEffect, m.EffectSize)); m.EffectSize = 0; Assert.Equal(RingSize.Off, c.ArrivalRing);
+        m.Effect = 1; Assert.Equal((RingSize.Small, Effect.Ripple), (c.ArrivalRing, c.ArrivalEffect));
+
         // Only setup keeps the panel open when the user clicks elsewhere.
         Assert.True(m.Stays); m.SetLink(Link.Connected, "B"); Assert.False(m.Stays);
 

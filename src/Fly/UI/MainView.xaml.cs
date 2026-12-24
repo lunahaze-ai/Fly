@@ -20,6 +20,7 @@ internal partial class MainView : UserControl
 {
     private MainViewModel? _vm;
     private IInputElement? _focusBeforeDialog;
+    private int _from;
 
     public MainView()
     {
@@ -68,7 +69,10 @@ internal partial class MainView : UserControl
         {
             case nameof(MainViewModel.Page):
                 SettingsScroll.ScrollToTop();
-                if (_vm!.Inner && IsKeyboardFocusWithin) Dispatcher.BeginInvoke(() => BackButton.Focus(), System.Windows.Threading.DispatcherPriority.Input);
+                // Back in the overview, on the part that was open.
+                var row = _vm!.Page == 1 && _from > 1 ? Parts.Children[_from - 2] : _vm.Inner ? BackButton : SettingsButton;
+                _from = _vm.Page;
+                if (IsKeyboardFocusWithin) Dispatcher.BeginInvoke(() => row.Focus(), System.Windows.Threading.DispatcherPriority.Input);
                 break;
             case nameof(MainViewModel.ByAddress): Dispatcher.BeginInvoke(() => AddressBox.Focus(), System.Windows.Threading.DispatcherPriority.Input); break;
             case nameof(MainViewModel.Status): Announce(StatusLine); break;
@@ -122,12 +126,11 @@ internal partial class MainView : UserControl
         var mods = Keyboard.Modifiers;
         if (e.Key == Key.Escape)
         {
-            if (_vm.Dialog) _vm.Dismiss(); else if (_vm.Inner) _vm.Page = 0; else Host?.HideWindow();
+            if (_vm.Dialog) _vm.Dismiss(); else if (_vm.Inner) _vm.Back.Execute(null); else Host?.HideWindow();
             e.Handled = true;
         }
         else if (_vm.Dialog || (mods & ModifierKeys.Control) == 0) return;
         else if (e.Key == Key.OemComma) { _vm.Page = 1; e.Handled = true; }
-        else if (e.Key == Key.O && _vm.ShowSend) { if ((mods & ModifierKeys.Shift) != 0) Host?.PickFolder(); else Host?.PickFiles(); e.Handled = true; }
         else if (e.Key == Key.V && _vm.ShowSend && e.OriginalSource is not TextBox && Clipboard.ContainsFileDropList())
         { Host?.Send([.. Clipboard.GetFileDropList().Cast<string>()]); e.Handled = true; }
     }

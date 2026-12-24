@@ -15,10 +15,11 @@ internal sealed class TrayIcon : IDisposable
 
     public ContextMenuStrip Menu { get; } = new() { Font = new Font("Segoe UI", 9f), ShowImageMargin = false, ShowCheckMargin = true };
 
-    public TrayIcon(Action click)
+    public TrayIcon(Action press, Action click)
     {
         _icon.ContextMenuStrip = Menu;
         _icon.BalloonTipClicked += (_, _) => { var f = _onClick; _onClick = null; f?.Invoke(); };
+        _icon.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) press(); };
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) click(); };
         Menu.HandleCreated += (_, _) => SystemTheme.RoundCorners(Menu.Handle);
         UseTheme();

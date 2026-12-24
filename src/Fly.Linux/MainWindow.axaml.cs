@@ -9,10 +9,10 @@ using Avalonia.Threading;
 
 namespace Fly;
 
-/// <summary>True when there is a text to show.</summary>
+/// <summary>True when there is a text to show; with a parameter, when the value equals it.</summary>
 internal sealed class ShowWhen : IValueConverter
 {
-    public object Convert(object? v, Type t, object? p, CultureInfo c) => v is string { Length: > 0 };
+    public object Convert(object? v, Type t, object? p, CultureInfo c) => p is string s ? v?.ToString() == s : v is string { Length: > 0 };
     public object ConvertBack(object? v, Type t, object? p, CultureInfo c) => throw new NotSupportedException();
 }
 
@@ -23,6 +23,8 @@ internal sealed partial class MainWindow : Window
     private readonly MainViewModel _vm = null!;
     private readonly IHost _host = null!;
     private bool _exit, _picking;
+    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int _alone, _from;
 
     public MainWindow() => InitializeComponent(); // for the XAML loader
 
@@ -32,10 +34,19 @@ internal sealed partial class MainWindow : Window
         DataContext = vm;
         SizeChanged += (_, _) => Place();
         Deactivated += (_, _) => { if (!_vm.Stays && !_picking) HidePanel(); };
+        // It only loses the focus if it ever had it. It may not get it when it opens by itself, and it has lost it before pairing is done.
+        _watch.Tick += (_, _) => { if (!IsVisible || IsActive || IsPointerOver || _vm.Stays || _picking) _alone = 0; else if (++_alone >= 8) HidePanel(); };
+        _watch.Start();
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(vm.Page)) SettingsScroll.ScrollToHome();
+            if (e.PropertyName == nameof(vm.Page))
+            {
+                SettingsScroll.ScrollToHome();
+                var row = vm.Page == 1 && _from > 1 ? Parts.Children[_from - 2] : vm.Inner ? BackButton : SettingsButton;
+                _from = vm.Page;
+                if (IsActive) Later(() => row.Focus());
+            }
             // For a pairing code the first button is "match", so nothing gets focus that Enter could confirm by accident.
             else if (e.PropertyName == nameof(vm.Dialog) && vm.Dialog) Later(() => (vm.Code is null ? (Control)KeepButton : DialogLayer).Focus());
             else if (e.PropertyName == nameof(vm.ByAddress)) Later(() => AddressBox.Focus());
@@ -90,11 +101,10 @@ internal sealed partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            if (_vm.Dialog) _vm.Dismiss(); else if (_vm.Inner) _vm.Page = 0; else HidePanel();
+            if (_vm.Dialog) _vm.Dismiss(); else if (_vm.Inner) _vm.Back.Execute(null); else HidePanel();
         }
         else if (_vm.Dialog || (e.KeyModifiers & KeyModifiers.Control) == 0) return;
         else if (e.Key == Key.OemComma) _vm.Page = 1;
-        else if (e.Key == Key.O && _vm.ShowSend) { if ((e.KeyModifiers & KeyModifiers.Shift) != 0) _host.PickFolder(); else _host.PickFiles(); }
         else return;
         e.Handled = true;
     }

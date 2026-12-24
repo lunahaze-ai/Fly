@@ -63,7 +63,7 @@ try {
   [void](Wait-For { [Win]::Find($a.Id,'Fly') -eq [IntPtr]::Zero } 'panel A gone after focus moved'); 'panel closes when the focus moves'
   foreach ($p in @(@($a,'uitesta'),@($b,'uitestb'))) {
     Open-Panel $p[0] $p[1]
-    Invoke-Named $p[0] 'Settings'; Invoke-Named $p[0] 'Unpair'; Invoke-Named $p[0] 'Confirm unpair'; [void](Wait-For { Find-Named $p[0] 'Pair your computers' } 'unpaired') }
+    Invoke-Named $p[0] 'Settings'; Invoke-Named $p[0] 'Connection'; Invoke-Named $p[0] 'Unpair'; Invoke-Named $p[0] 'Confirm unpair'; [void](Wait-For { Find-Named $p[0] 'Pair your computers' } 'unpaired') }
   'pairing removed on both'
 } finally {
   foreach ($p in $ps) { if (-not $p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() } }

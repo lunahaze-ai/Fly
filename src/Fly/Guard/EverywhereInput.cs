@@ -85,7 +85,7 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     public (bool Caps, bool Num)? Locks => Run(() => { Attach(); return _inner.Locks; });
     public void KeepMenusShut() => Do(() => { _inner.KeepMenusShut(); return true; });
     public void ShowArrival() => _inner.ShowArrival();
-    public RingSize Ring { set => _inner.Ring = value; }
+    public ArrivalLook Ring { set => _inner.Ring = value; }
     public bool OnDesktop => Do(() => true);
     public bool SeesKeys => true;
     /// <summary>The lock screen and UAC prompts fill the screen, too, but nothing there needs the pointer to stay.</summary>

@@ -51,7 +51,6 @@ public class AppTests
         public void ApplyLook() { }
         public void Notify(string title, string text, Action? click) { }
         public void PlayArrival() { }
-        public Task<string[]> AskFiles(string title) => Task.FromResult<string[]>([]);
         public Task<string?> AskFolder(string title, string? start) => Task.FromResult<string?>(null);
         public void OpenFolder(string path) { }
         public void Reveal(string path) { }
@@ -101,7 +100,7 @@ public class AppTests
         await Task.Delay(500);
         Assert.Equal(((int)Edge.Bottom, (int)Edge.Top, nameof(MainViewModel.PeerSide)), (a.Model.PeerSide, b.Model.PeerSide, raised)); // and it doesn't echo
         Assert.Equal(Edge.Bottom, a.Saved.PeerSide);
-        a.Do(() => a.Model.ArrivalRing = (int)RingSize.Off);
+        a.Do(() => a.Model.Effect = 0);
         a.Do(() => a.Model.Crossing = (int)Crossing.Push);
         Assert.Equal((Crossing.Push, Crossing.Edge), (a.Saved.Crossing, b.Saved.Crossing));
         Assert.Equal((RingSize.Off, RingSize.Medium), (a.Saved.ArrivalRing, b.Saved.ArrivalRing));

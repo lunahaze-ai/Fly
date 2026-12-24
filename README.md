@@ -17,9 +17,9 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 
 - **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Files you cut (Ctrl+X) are never sent.
 - **Text and pictures:** text, HTML and pictures up to 15 MB are sent as soon as you copy them. Both computers need version 0.5 or later. Copy while the other computer is in reach; an earlier copy isn't sent later. To stop sharing, turn off **Share the clipboard**.
-- **Send:** choose files with **Send files**. On Windows you can also drag them to the thin line at the screen edge or onto the panel. Existing files are never overwritten.
+- **Drag files (Windows):** drop them on the thin line at the screen edge or on the panel, and they go to the other computer's Fly folder. Existing files are never overwritten.
 - **After an interruption:** click the notification, or send the same files again. The transfer continues where it stopped.
-- **Tray icon:** the same as the app icon. A line at its lower edge shows a transfer; point at it to see whether you are connected. Click it to open the panel; click anywhere else to close it. In GNOME, a click opens a menu with **Open Fly**.
+- **Tray icon:** the same as the app icon. A line at its lower edge shows a transfer; point at it to see whether you are connected. Click it to open the panel. To close the panel, click anywhere else, click the icon again, press Esc or use its close button. In GNOME, a click opens a menu with **Open Fly**.
 - **Updates:** Fly looks for a new release on GitHub every six hours and downloads it in the background. It restarts with the new version when nothing is being sent and the panel is closed; on Windows it also waits until the computer hasn't been used for three minutes. Copied files can still be pasted afterwards. You can turn this off, or install at once, in Settings.
 
 Fly keeps no list of what you sent or received.
@@ -28,7 +28,6 @@ Fly stays quiet: small copies arrive without any message, and notifications make
 
 | Key | Action |
 |---|---|
-| Ctrl+O / Ctrl+Shift+O | Choose files / a folder to send |
 | Ctrl+V | Send the copied files (Windows) |
 | Ctrl+, | Settings |
 | Esc | Go back or close the panel |
@@ -53,9 +52,20 @@ The pointer doesn't leave by accident:
 - While a program fills the screen, such as a video, keep pushing against the edge for a moment (a fifth of a second). A game that hides or confines the pointer keeps it on the computer you are using; the shortcut still works. On Linux this works with X11 only, and only the push: Wayland doesn't tell what is in front.
 - **Cross the edge** in Settings can ask for that push always, or leave crossing to the shortcut alone. It is about leaving the computer you set it on. Under Wayland the shortcut can't take the mouse over, so that choice is missing there. If a game scrolls at the edge of the screen, choose **Shortcut only**.
 
-It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can be held while crossing, Caps Lock and Num Lock are the same on both, the pointer keeps its speed on screens of different scale, and a fine ring of light opens for a moment where it arrived. It takes your accent colour, and only fades if you turned animations off. **Arrival ring** in Settings makes it smaller or larger, or turns it off, for the computer you set it on.
+It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can be held while crossing, Caps Lock and Num Lock are the same on both, the pointer keeps its speed on screens of different scale, and a little light shows for a moment where it arrived.
 
-The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Settings shows how long a round trip takes.
+**Arrival effect** in Settings chooses that light, for the computer you set it on. Each takes your accent colour, and only fades if you turned animations off:
+
+- **Ripple:** a fine ring opens, like a drop on water.
+- **Glow:** a soft pool of light comes on and goes out.
+- **Echo:** three rings, one inside the other.
+- **Settle:** a ring comes in from outside and rests around the pointer.
+- **Comet:** a point of light draws one circle.
+- **Bloom:** a blossom of five petals opens.
+
+**Effect size** makes it smaller or larger. Linux desktops that can't show see-through windows show a plain ring instead.
+
+The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Point at the line below **Share mouse and keyboard** in Settings to see how long a round trip takes.
 
 **Linux:** With Wayland, which Ubuntu uses, your desktop asks for permission. It needs GNOME 45 (Ubuntu 24.04) or Plasma 6.1. There are two questions: turn on the switch in each and choose **Share**. GNOME remembers the first answer; it asks the second one again each time Fly starts. While sharing is on, GNOME shows an orange symbol in the top bar; click it to stop. With X11 there are no questions.
 

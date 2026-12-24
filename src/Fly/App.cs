@@ -24,7 +24,7 @@ internal sealed class App : ApplicationContext, IShell
         if (profile == "default" && typeof(App).Assembly.Location.Length == 0) Guard = new GuardClient();
 #pragma warning restore IL3000
         _core = new AppCore(this, profile, new CredentialStore(profile), new ClipboardWatcher(), testFeed);
-        _tray = new TrayIcon(() => { _core.Prepare(); Window().Toggle(); });
+        _tray = new TrayIcon(() => _window?.Press(), () => { _core.Prepare(); Window().Toggle(); });
         _overlay = new OverlayWindow(_core.Config);
         _overlay.FilesDropped += _core.Send;
         _overlay.Clicked += _core.OpenPanel;
@@ -72,7 +72,6 @@ internal sealed class App : ApplicationContext, IShell
         m.Add(new ToolStripMenuItem(_core.StatusText) { Enabled = false });
         m.Add(new ToolStripSeparator());
         Item("Open Fly", _core.OpenPanel);
-        if (_core.Link != Link.Unpaired) { Item("Send files…", _core.PickFiles, _core.Link == Link.Connected); Item("Send folder…", _core.PickFolder, _core.Link == Link.Connected); }
         Item("Open received files", _core.OpenReceiveFolder);
         m.Add(new ToolStripSeparator());
         m.Add(new ToolStripMenuItem("Share the clipboard", null, (_, _) => Model.ClipboardSync = !Model.ClipboardSync) { Checked = _core.Config.ClipboardSync });
@@ -110,12 +109,6 @@ internal sealed class App : ApplicationContext, IShell
     public void PlayArrival() => new SoundPlayer(new MemoryStream(AppCore.ArrivalTone())).Play();
 
     // ---- dialogs and system ----
-
-    public Task<string[]> AskFiles(string title)
-    {
-        using var d = new OpenFileDialog { Multiselect = true, Title = title, CheckFileExists = true };
-        return Task.FromResult(Ask(d) ? d.FileNames : []);
-    }
 
     public Task<string?> AskFolder(string title, string? start)
     {

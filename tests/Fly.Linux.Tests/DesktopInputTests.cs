@@ -183,7 +183,7 @@ public class DesktopInputTests
             if (n > 0) X.XFree((nint)all);
             return found;
         }
-        void Show(RingSize size) { i.Ring = size; i.ShowArrival(); }
+        void Show(RingSize size) { i.Ring = new(size); i.ShowArrival(); }
         Show(RingSize.Off); await Task.Delay(200); Assert.Equal(0, Size());
         Show(RingSize.Small); await Until(() => Size() == 28, "small");
         Show(RingSize.Large); await Until(() => Size() == 64, "large at once, although the small one was still there", 400);

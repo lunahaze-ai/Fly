@@ -200,7 +200,7 @@ internal sealed class GuardClient : IGuard
 
     public void Tell(PeerRecord? p, AppConfig c)
     {
-        var w = new GuardWish(c.ShareInput, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0, Ring: c.ArrivalRing, Crossing: c.Crossing);
+        var w = new GuardWish(c.ShareInput, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0, Ring: c.ArrivalRing, Crossing: c.Crossing, Effect: c.ArrivalEffect);
         if (w == _wish) return;
         _wish = w;
         _changed.Release();

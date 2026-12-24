@@ -10,7 +10,7 @@ namespace Fly;
 /// <summary>What the window can ask the app to do.</summary>
 internal interface IHost
 {
-    void HideWindow(); void PickFiles(); void PickFolder(); void Send(IReadOnlyList<string> paths); void Cancel(Guid transfer);
+    void HideWindow(); void Send(IReadOnlyList<string> paths); void Cancel(Guid transfer);
     void Pair(IPEndPoint address); void RemovePeer();
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
@@ -88,7 +88,8 @@ internal sealed class MainViewModel : Observable
     private string _peer = "", _address = "";
     private string? _updateText, _updateButton, _pairError, _pendingTitle, _problem, _code, _codePeer, _portError;
     private bool _connecting, _firewall, _confirmRemove;
-    private bool _byAddress, _network;
+    private bool _byAddress;
+    private RingSize _size;
     private int _page;
     private string _transferPort, _discoveryPort;
     private TaskCompletionSource<bool>? _pairing;
@@ -98,9 +99,8 @@ internal sealed class MainViewModel : Observable
     {
         (_config, _host, MyName) = (config, host, myName);
         (_transferPort, _discoveryPort) = ($"{config.TransferPort}", $"{config.DiscoveryPort}");
+        _size = config.ArrivalRing == RingSize.Off ? RingSize.Medium : config.ArrivalRing;
         Limits = [.. new[] { 25, 100, 500, 1024 }.Append(config.ClipboardAutoLimitMb).Distinct().Order()];
-        PickFiles = new Command(host.PickFiles);
-        PickFolder = new Command(host.PickFolder);
         OpenReceiveFolder = new Command(host.OpenReceiveFolder);
         AllowFirewall = new Command(host.AllowFirewall);
         SkipFirewall = new Command(host.SkipFirewall);
@@ -109,12 +109,15 @@ internal sealed class MainViewModel : Observable
         PickReceiveFolder = new Command(host.PickReceiveFolder);
         PairByAddress = new Command(ParseAddress);
         UseAddress = new Command(() => ByAddress = true);
-        ShowNetwork = new Command(() => Network = true);
         UpdateNow = new Command(host.UpdateNow);
         ChangeGuard = new Command(host.ChangeGuard);
         Hide = new Command(host.HideWindow);
         OpenSettings = new Command(() => Page = 1);
-        Back = new Command(() => Page = 0);
+        Back = new Command(() => Page = Page > 1 ? 1 : 0);
+        OpenMouse = new Command(() => Page = 2);
+        OpenFiles = new Command(() => Page = 3);
+        OpenStart = new Command(() => Page = 4);
+        OpenConnection = new Command(() => Page = 5);
         CodesMatch = new Command(() => AnswerCode(true));
         CodesDiffer = new Command(() => AnswerCode(false));
         AskRemove = new Command(() => ConfirmRemove = true);
@@ -130,8 +133,6 @@ internal sealed class MainViewModel : Observable
     public ObservableCollection<TransferItem> Transfers { get; } = [];
     public ObservableCollection<FoundPeer> Found { get; } = [];
 
-    public ICommand PickFiles { get; }
-    public ICommand PickFolder { get; }
     public ICommand OpenReceiveFolder { get; }
     public ICommand AllowFirewall { get; }
     public ICommand SkipFirewall { get; }
@@ -140,12 +141,15 @@ internal sealed class MainViewModel : Observable
     public ICommand PickReceiveFolder { get; }
     public ICommand PairByAddress { get; }
     public ICommand UseAddress { get; }
-    public ICommand ShowNetwork { get; }
     public ICommand UpdateNow { get; }
     public ICommand ChangeGuard { get; }
     public ICommand Hide { get; }
     public ICommand OpenSettings { get; }
     public ICommand Back { get; }
+    public ICommand OpenMouse { get; }
+    public ICommand OpenFiles { get; }
+    public ICommand OpenStart { get; }
+    public ICommand OpenConnection { get; }
     public ICommand CodesMatch { get; }
     public ICommand CodesDiffer { get; }
     public ICommand AskRemove { get; }
@@ -155,7 +159,16 @@ internal sealed class MainViewModel : Observable
 
     // ---- home ----
 
-    public int Page { get => _page; set { if (value >= 0) Set(ref _page, value, also: [nameof(Inner)]); } }
+    /// <summary>0 is the first page, 1 the overview of the settings, and the others are its parts.</summary>
+    public int Page { get => _page; set { if (value >= 0) Set(ref _page, value, also: [nameof(Inner), nameof(PageTitle), .. Summaries]); } }
+    public string PageTitle => _page switch { 2 => "Mouse and keyboard", 3 => "Copies and files", 4 => "Start and updates", 5 => "Connection", _ => "Settings" };
+
+    // What the overview says about each part, so that nobody has to open one only to look.
+    private static readonly string[] Summaries = [nameof(MouseSummary), nameof(FilesSummary), nameof(StartSummary), nameof(ConnectionSummary)];
+    public string MouseSummary => !ShareInput ? "Off" : !Paired ? "On" : $"{Peer} is {_config.PeerSide switch { Edge.Left => "on the left", Edge.Right => "on the right", Edge.Top => "above", _ => "below" }}";
+    public string FilesSummary => ClipboardSync ? $"Asks before copies over {LimitNames[Limit]}" : "The clipboard isn't shared";
+    public string StartSummary => UpdateText is { Length: > 0 } u ? u : Version;
+    public string ConnectionSummary => Paired ? $"Paired with {Peer}" : "Not paired";
     public bool Inner => _page != 0;
     public Link Link => _link;
     public string Peer => _peer;
@@ -173,13 +186,13 @@ internal sealed class MainViewModel : Observable
     public bool Stays => !Paired || Code is not null;
 
     /// <summary>A newly opened panel starts at the beginning, without an old question. A pairing code stays.</summary>
-    public void Reset() { Page = 0; Network = false; ConfirmRemove = false; }
+    public void Reset() { Page = 0; ConfirmRemove = false; }
 
     public void SetLink(Link link, string peer)
     {
         if (_link == link && _peer == peer) return;
         (_link, _peer) = (link, peer);
-        foreach (var n in new[] { nameof(Link), nameof(Peer), nameof(Paired), nameof(Heading), nameof(Status), nameof(Stays), nameof(ShowSend) }) Raise(n);
+        foreach (var n in (string[])[nameof(Link), nameof(Peer), nameof(Paired), nameof(Heading), nameof(Status), nameof(Stays), nameof(ShowSend), .. Summaries]) Raise(n);
     }
 
     /// <summary>A lasting problem, such as a port that another program uses.</summary>
@@ -250,29 +263,46 @@ internal sealed class MainViewModel : Observable
 
     // ---- settings: saved as soon as they change ----
 
-    private void Save([CallerMemberName] string? name = null) { Raise(name); _host.ConfigChanged(); }
+    private void Save([CallerMemberName] string? name = null) { Raise(name); foreach (var s in Summaries) Raise(s); _host.ConfigChanged(); }
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
     /// <summary>Shorter where the shortcut can't take the mouse over: then something else has to.</summary>
     public IReadOnlyList<string> Crossings { get; set; } = ["Right away", "After a push", "Shortcut only"];
     public int Crossing { get => Math.Min((int)_config.Crossing, Crossings.Count - 1); set { if (value >= 0 && value != Crossing) { _config.Crossing = (Crossing)value; Save(); } } }
-    public int ArrivalRing { get => (int)_config.ArrivalRing; set { if (value >= 0 && value != ArrivalRing) { _config.ArrivalRing = (RingSize)value; Save(); } } }
-    public string? InputStatus { get; set => Set(ref field, value); }
+    public IReadOnlyList<string> Effects { get; } = ["Off", .. Enum.GetNames<Effect>()];
+    /// <summary>What shows where the pointer arrives. The first is nothing.</summary>
+    public int Effect
+    {
+        get => HasEffect ? (int)_config.ArrivalEffect + 1 : 0;
+        set
+        {
+            if (value < 0 || value == Effect) return;
+            _config.ArrivalRing = value == 0 ? RingSize.Off : _size;
+            if (value > 0) _config.ArrivalEffect = (Effect)(value - 1);
+            Raise(nameof(HasEffect));
+            Save();
+        }
+    }
+    public bool HasEffect => _config.ArrivalRing != RingSize.Off;
+    /// <summary>Small, medium, large. Kept while the effect is off.</summary>
+    public int EffectSize { get => (int)_size - 1; set { if (value >= 0 && value != EffectSize) { _size = (RingSize)(value + 1); if (HasEffect) _config.ArrivalRing = _size; Save(); } } }
+    /// <summary>One line for the user, and below it the measured delay, which only shows when they point at it.</summary>
+    public string? InputStatus { get; set => Set(ref field, value, also: nameof(InputLine)); }
+    public string? InputLine => InputStatus?.Split('\n')[0];
     /// <summary>For the first page: sharing is on, but something is in its way.</summary>
     public string? InputTrouble { get; set => Set(ref field, value); }
     /// <summary>The user set the side on the other computer.</summary>
-    public void SideChanged() => Raise(nameof(PeerSide));
+    public void SideChanged() { Raise(nameof(PeerSide)); Raise(nameof(MouseSummary)); }
     /// <summary>About the lock screen and UAC prompts here. Null where that can't be set up.</summary>
     public string? GuardText { get; set => Set(ref field, value); }
     public string? GuardButton { get; set => Set(ref field, value); }
     public bool StartWithWindows { get => _config.StartWithWindows; set { _config.StartWithWindows = value; Save(); } }
     public bool ArrivalSound { get => _config.ArrivalSound; set { _config.ArrivalSound = value; Save(); } }
     public bool AutoUpdate { get => _config.AutoUpdate; set { _config.AutoUpdate = value; Save(); } }
-    public string? UpdateText { get => _updateText; set => Set(ref _updateText, value); }
+    public string? UpdateText { get => _updateText; set => Set(ref _updateText, value, also: nameof(StartSummary)); }
     /// <summary>What the user can do about updates now, if anything.</summary>
     public string? UpdateButton { get => _updateButton; set => Set(ref _updateButton, value); }
-    public bool Network { get => _network; set => Set(ref _network, value); }
     public bool ShowOverlay { get => _config.ShowOverlay; set { _config.ShowOverlay = value; Save(); } }
     public int OverlayEdge { get => (int)_config.OverlayEdge; set { if (value >= 0) { _config.OverlayEdge = (Edge)value; Save(); } } }
     public int OverlayMonitor { get => Math.Min(_config.OverlayMonitor, Monitors.Count - 1); set { if (value >= 0) { _config.OverlayMonitor = value; Save(); } } }

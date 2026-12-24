@@ -64,15 +64,16 @@ internal sealed class InputLink : IDisposable
     /// <summary>Where the shortcut can't take the mouse over, it can't be the only way.</summary>
     private Crossing How() => _config.Crossing == Crossing.Shortcut && !_system.HearsShortcut ? Crossing.Push : _config.Crossing;
 
-    private RingSize? _ring;
+    private ArrivalLook? _ring;
 
     /// <summary>The setting changed.</summary>
     public void Apply()
     {
-        if (_config.ArrivalRing != _ring)
+        var ring = new ArrivalLook(_config.ArrivalRing, _config.ArrivalEffect);
+        if (ring != _ring)
         {
             bool chosen = _ring is not null;
-            _system.Ring = (_ring = _config.ArrivalRing).Value;
+            _system.Ring = _ring = ring;
             if (chosen && _system.SeesPointer) _system.ShowArrival(); // so that the user sees what they chose
         }
         if (!_config.ShareInput) { Source.Return(); Target.Release(); lock (_lock) _session?.Cancel(); }
