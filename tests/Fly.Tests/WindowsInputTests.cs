@@ -22,4 +22,16 @@ public class WindowsInputTests
         for (int i = 0; i < 3; i++) { w.Listen(s); Assert.True(w.Hooked); w.Listen(null); }
         Assert.NotNull(w.Screens.Bounds.ToString());
     }
+
+    /// <summary>Asks Windows only.</summary>
+    [Fact] public void KnowsWhatItCanSee()
+    {
+        using var w = new WindowsInput();
+        Assert.True(w.OnDesktop);
+        Assert.Equal(0x2000, WindowsInput.Level(-1)! & 0xF000);
+        using var system = System.Diagnostics.Process.GetProcessesByName("winlogon")[0]; // runs as SYSTEM
+        Assert.False(WindowsInput.SeesKeysOf(system.Id));
+        Assert.True(WindowsInput.SeesKeysOf(System.Diagnostics.Process.GetProcessesByName("explorer")[0].Id));
+        Assert.False(w.IsDown(0x87 << 16)); // F24
+    }
 }

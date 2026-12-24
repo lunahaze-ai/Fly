@@ -27,6 +27,7 @@ internal sealed class App : ApplicationContext, IShell
         _tray.Menu.Opening += (_, _) => BuildMenu();
         BuildMenu(); // an empty menu would refuse to open
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSession;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
         _refresh.Tick += (_, _) => { ShowOverlay(); _core.Tick(); };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsSettings;
         _refresh.Start();
@@ -57,6 +58,7 @@ internal sealed class App : ApplicationContext, IShell
     private void OnWindowsSettings(object? s, Microsoft.Win32.UserPreferenceChangedEventArgs e) => Post(ApplyLook);
 
     private void OnSession(object? s, Microsoft.Win32.SessionSwitchEventArgs e) => _core.EndVisits(); // locked, or another user
+    private void OnPower(object? s, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode != Microsoft.Win32.PowerModes.StatusChange) _core.EndVisits(); } // sleep
 
     private void BuildMenu()
     {
@@ -131,6 +133,7 @@ internal sealed class App : ApplicationContext, IShell
     {
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsSettings;
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSession;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
         _refresh.Dispose();
         _core.Dispose();
         _window?.Exit();

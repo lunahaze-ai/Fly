@@ -371,6 +371,7 @@ internal sealed class TransferNode : IDisposable
             {
                 cts.CancelAfter(target.Active ? InputLink.Patience : TimeSpan.FromSeconds(15));
                 var (type, p) = await ch.ReceiveAsync(cts.Token);
+                if (target.TakeEnded() is { } ended) await Back(ended, -1); // locked, or stopped by someone here
                 if (type == Msg.Ping)
                 {
                     if (Allowed() is null) return;
@@ -380,11 +381,15 @@ internal sealed class TransferNode : IDisposable
                 if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
                 for (int i = 0; i < p.Length; i += InputEvent.Size)
                 {
-                    if (target.Play(InputEvent.Read(p.Span[i..])) is not { } end) continue;
-                    BinaryPrimitives.WriteInt32BigEndian(back, end.Visit);
-                    BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), end.Along);
-                    await ch.SendAsync(Msg.InputBack, back, cts.Token);
+                    if (target.Play(InputEvent.Read(p.Span[i..])) is { } end) await Back(end.Visit, end.Along);
                 }
+            }
+
+            ValueTask Back(int visit, int along)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(back, visit);
+                BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), along);
+                return ch.SendAsync(Msg.InputBack, back, cts.Token);
             }
         }
         finally

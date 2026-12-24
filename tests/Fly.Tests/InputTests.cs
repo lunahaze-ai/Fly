@@ -12,7 +12,12 @@ public class InputTests
     {
         public readonly ConcurrentQueue<string> Log = new();
         public readonly ConcurrentDictionary<int, bool> Down = new();
-        public volatile bool Refuse, Hidden;
+        public volatile bool Refuse, Ignore, Hidden; // Ignore: refuses without saying so
+        public bool OnDesktop { get; set; } = true;
+        public bool SeesKeys { get; set; } = true;
+        public event Action? Interrupted;
+        public void Interrupt() => Interrupted?.Invoke();
+        public bool IsDown(int k) => Down.ContainsKey(k);
         public string? Other;
         public Action? Moved;
         public ScreenMap Screens { get; } = new(screens.Length > 0 ? screens : [new(0, 0, 1000, 800)]);
@@ -22,7 +27,7 @@ public class InputTests
         public bool Button(int b, bool down) { Hold(-b, down); return Do($"button {b} {down}"); }
         public bool Wheel(int a, bool s) => Do($"wheel {a} {s}");
         public bool Key(int c, bool down) { Hold(c, down); return Do($"key {KeyCode.Vk(c):X} {down}"); }
-        private void Hold(int c, bool down) { if (down) Down[c] = true; else Down.TryRemove(c, out _); }
+        private void Hold(int c, bool down) { if (Refuse || Ignore) return; if (down) Down[c] = true; else Down.TryRemove(c, out _); }
         public void Park() => Hidden = true;
         public void Unpark(int x, int y) { Hidden = false; Position = (x, y); }
         public void Listen(InputSource? s) { }
@@ -114,6 +119,10 @@ public class InputTests
         Assert.Equal((999, 100), pc.Position);
         Assert.DoesNotContain(sent, e => e.Kind == InputKind.Key && KeyCode.Vk(e.A) == 0x08);
         Assert.True(s.Key(Backspace, false, 3)); Assert.True(s.Key(Alt, false, 4)); Assert.True(s.Key(Ctrl, false, 5));
+        // The hand is still pushing: the pointer stays for a moment.
+        pc.Position = (999, 100);
+        Assert.False(pc.Push(s, 5, 0));
+        s = new InputSource(pc, () => Edge.Right, () => true, sent.Add) { Rest = 0 };
         // A release that got lost, for example on the lock screen, doesn't swallow the next press.
         pc.Position = (999, 100); pc.Push(s, 5, 0);
         s.Key(Ctrl, true, 100); s.Return();
@@ -144,9 +153,63 @@ public class InputTests
         t.Play(new(InputKind.Key, Shift, 1));
         pc.Refuse = true; // the lock screen came up
         Assert.Equal((2, -1), t.Play(new(InputKind.Move, 5, 5)));
-        Assert.Empty(pc.Down);
-        pc.Refuse = false; busy = true;
+        Assert.Single(pc.Down); // the lock screen refuses the release, too
         Assert.Equal((3, -1), t.Play(new(InputKind.Enter, 0, enter(3))));
+        pc.Refuse = false; busy = true;
+        Assert.True(SpinWait.SpinUntil(() => pc.Down.IsEmpty && t.Owed == 0, 2000)); // made up for later
+        Assert.Equal((3, -1), t.Play(new(InputKind.Enter, 0, enter(3))));
+    }
+
+    [Fact] public void ReleasesAreRepeatedUntilTheyWork()
+    {
+        var pc = new Computer();
+        int here = 0;
+        var t = new InputTarget(pc, () => false, k => k == here);
+        void Visit(int n) => t.Play(new(InputKind.Enter, 0, (int)Edge.Right + n * 4));
+        Visit(1);
+        t.Play(new(InputKind.Key, Shift, 1)); t.Play(new(InputKind.Button, 1, 1));
+        pc.Ignore = true; // an administrator's window: Windows says yes and does nothing
+        t.Play(new(InputKind.Key, Shift, 0));
+        t.Play(new(InputKind.Leave));
+        Thread.Sleep(600);
+        Assert.Equal(2, pc.Down.Count);
+        Assert.Equal(2, t.Owed);
+        pc.Ignore = false;
+        Assert.True(SpinWait.SpinUntil(() => pc.Down.IsEmpty && t.Owed == 0, 2000));
+
+        // Pressed again meanwhile, here or from the other computer: that press counts.
+        Visit(2);
+        t.Play(new(InputKind.Key, Shift, 1)); t.Play(new(InputKind.Key, A, 1));
+        pc.Ignore = true;
+        t.Play(new(InputKind.Key, Shift, 0)); t.Play(new(InputKind.Key, A, 0));
+        here = A;
+        t.Play(new(InputKind.Key, Shift, 1));
+        pc.Ignore = false;
+        Thread.Sleep(600);
+        Assert.Equal(0, t.Owed);
+        Assert.Equal(2, pc.Down.Count);
+    }
+
+    [Fact] public void StaysWhereTheKeysCanBeSeen()
+    {
+        var pc = new Computer { SeesKeys = false, Position = (999, 100) };
+        var sent = new List<InputEvent>();
+        var s = new InputSource(pc, () => Edge.Right, () => true, sent.Add) { Rest = 0 };
+        Assert.False(pc.Push(s, 5, 0));
+        Assert.True(s.Blocked);
+        (pc.SeesKeys, pc.OnDesktop) = (true, false);
+        Assert.False(pc.Push(s, 5, 0));
+        Assert.Empty(sent);
+        pc.OnDesktop = true;
+        // Ctrl+Alt+Del here: the releases of these are never seen.
+        s.Key(Ctrl, true, 0); s.Key(Alt, true, 1); s.Button(1, true);
+        s.Interrupt();
+        Assert.True(pc.Push(s, 5, 0));
+        Assert.False(s.Blocked);
+        Assert.True(s.Key(Backspace, true, 2)); // plain Backspace, not the shortcut
+        Assert.True(s.Away);
+        s.Interrupt();
+        Assert.False(s.Away || pc.Hidden);
     }
 
     [Fact] public void RefusesBadEvents()
@@ -234,6 +297,37 @@ public class InputTests
         t.A.Push(t.La.Source, 5, 0);
         await Task.Delay(300);
         Assert.False(t.Lb.Target.Active);
+    }
+
+    [Fact] public async Task EitherComputerCanEndTheVisit()
+    {
+        using var t = await new Two().Start();
+        async Task Ended(string how)
+        {
+            await Until(() => !t.La.Source.Away && !t.A.Hidden && !t.Lb.Target.Active && t.B.Down.IsEmpty, how, 1500);
+            t.A.Position = (999, 400);
+            Assert.False(t.A.Push(t.La.Source, 5, 0)); // doesn't slip back at once
+            await Task.Delay(1050);
+        }
+        async Task Hold() { await t.Cross(); t.La.Source.Key(Shift, true, 0); await Until(() => t.B.Down.Count == 1, "key down on B"); }
+
+        // Someone at B takes B back with B's keyboard, while A's mouse doesn't move.
+        await Hold();
+        Assert.False(t.Lb.Source.Key(Ctrl, true, 0)); Assert.False(t.Lb.Source.Key(Alt, true, 1));
+        Assert.True(t.Lb.Source.Key(Backspace, true, 2));
+        t.Lb.Source.Key(Backspace, false, 3); t.Lb.Source.Key(Alt, false, 4); t.Lb.Source.Key(Ctrl, false, 5);
+        await Ended("shortcut on B");
+
+        await Hold(); t.B.Interrupt(); await Ended("B is locked");
+        await Hold(); t.A.Interrupt(); await Ended("A is locked");
+        t.B.OnDesktop = false;
+        t.A.Push(t.La.Source, 600, 0); // B is still locked: comes straight back
+        await Ended("B stays locked");
+        Assert.Empty(t.B.Down);
+
+        // Without a visit the shortcut is an ordinary key.
+        t.Lb.Source.Key(Ctrl, true, 100); t.Lb.Source.Key(Alt, true, 101);
+        Assert.False(t.Lb.Source.Key(Backspace, true, 102));
     }
 
     [Fact] public async Task SilenceLeavesNoKeyDown()

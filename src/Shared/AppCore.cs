@@ -146,7 +146,7 @@ internal sealed class AppCore : IHost, IDisposable
     /// <summary>For other threads: a second start of the program asks the first one to come forward.</summary>
     public void PostOpen() => Post(OpenPanel);
     /// <summary>Mouse and keyboard come back to where they belong.</summary>
-    public void EndVisits() { _input?.Source.Return(); _input?.Target.Release(); }
+    public void EndVisits() => _input?.Interrupt();
     public void HideWindow() => _shell.HidePanel();
     /// <summary>The shell reports every change, because network threads can't ask a window.</summary>
     public void PanelShown(bool visible) => _panelOpen = visible;

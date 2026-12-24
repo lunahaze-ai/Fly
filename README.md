@@ -45,11 +45,13 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 
 1. Quit Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs.
 2. In Settings on both computers, turn on **Share mouse and keyboard** and choose where the other computer is. If it is on the right for one, choose left on the other.
-3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace brings it back at any time.
+3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace on either keyboard brings it back.
 
-The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. Settings shows how long a round trip takes.
+The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when either computer is locked, goes to sleep or shows a UAC prompt. Settings shows how long a round trip takes.
 
-Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator.
+Windows doesn't let Fly control the lock screen, UAC prompts, or windows that run as administrator. While such a window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
+
+If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 
 ## Linux
 

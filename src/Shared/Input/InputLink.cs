@@ -32,14 +32,20 @@ internal sealed class InputLink : IDisposable
     public InputSource Source { get; }
     public InputTarget Target { get; }
     /// <summary>One line for the settings page.</summary>
-    public string Status { get; private set; } = "";
+    public string Status
+    {
+        get => Source.Blocked && _connected ? "An administrator window is in front. Click another window, then the mouse can cross." : field;
+        private set;
+    } = "";
     public bool InUse => Source.Away || Target.Active;
 
     public InputLink(TransferNode node, IInputSystem system, AppConfig config)
     {
         (_node, _system, _config) = (node, system, config);
-        Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push);
-        Target = new InputTarget(system, () => Source.Away || !config.ShareInput);
+        Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere);
+        Target = new InputTarget(system, () => Source.Away || !config.ShareInput, Source.Holds);
+        system.Interrupted += Interrupt;
+        AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.Rival() is null ? Target : null;
         Apply();
         _ = Task.Run(RunAsync);
@@ -51,6 +57,23 @@ internal sealed class InputLink : IDisposable
         if (!_config.ShareInput) { Source.Return(); Target.Release(); lock (_lock) _session?.Cancel(); }
         _system.Listen(_config.ShareInput ? Source : null);
     }
+
+    /// <summary>The shortcut on the keyboard of the computer that is being used from the other one.</summary>
+    private bool StopHere()
+    {
+        if (!Target.Active) return false;
+        _ = Task.Run(Target.End); // never wait in the hook: the target may be waiting for the hook itself
+        return true;
+    }
+
+    /// <summary>Locked, asleep, or an administrator prompt: everything goes back to where it belongs. Doesn't wait.</summary>
+    public void Interrupt()
+    {
+        Source.Interrupt();
+        _ = Task.Run(Target.End);
+    }
+
+    private void OnCrash(object s, UnhandledExceptionEventArgs e) => Target.Release();
 
     /// <summary>Called by the input hook. Movements that wait for the network are added up, so they never pile up.</summary>
     private void Push(InputEvent e)
@@ -168,6 +191,8 @@ internal sealed class InputLink : IDisposable
 
     public void Dispose()
     {
+        _system.Interrupted -= Interrupt;
+        AppDomain.CurrentDomain.UnhandledException -= OnCrash;
         _stop.Cancel();
         Source.Return();
         Target.Release();

@@ -70,11 +70,16 @@ internal sealed unsafe class WindowsInput : IInputSystem
         SynchronizationContext.SetSynchronizationContext(_hooks = new WindowsFormsSynchronizationContext());
         (_onMouse, _onKey) = (OnMouse, OnKey);
         SetHooks();
+        // Tells when the lock screen, Ctrl+Alt+Del or a UAC prompt comes up. The hooks see nothing there, not even a release.
+        WinEventProc onSwitch = (_, _, _, _, _, _, _) => Interrupted?.Invoke();
+        var switches = SetWinEventHook(0x0020, 0x0020, 0, onSwitch, 0, 0, 0);
         using var watch = new System.Windows.Forms.Timer { Interval = 1000 };
         watch.Tick += (_, _) => CheckHooks();
         watch.Start();
         ready.Set();
         Application.Run();
+        UnhookWinEvent(switches);
+        GC.KeepAlive(onSwitch);
         Unhook();
         _blank?.Dispose();
         _blank = null;
@@ -96,6 +101,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     /// <summary>Windows drops a hook without a word when it once answers too late. Then input is seen by Windows, but not here.</summary>
     private void CheckHooks()
     {
+        if (_source is { Away: true } && (!OnDesktop || !SeesKeys)) { Interrupted?.Invoke(); return; }
         var idle = SystemSetup.Idle().TotalMilliseconds;
         if (Environment.TickCount64 - idle < _heard + 1500) return;
         _source?.Return();
@@ -180,7 +186,59 @@ internal sealed unsafe class WindowsInput : IInputSystem
         protected override void Dispose(bool all) { base.Dispose(all); DestroyCursor(_none); }
     }
 
+    public event Action? Interrupted;
+
+    public bool OnDesktop
+    {
+        get
+        {
+            var d = OpenInputDesktop(0, false, 0x0100); // refused for the desktop of the lock screen and UAC
+            if (d == 0) return false;
+            CloseDesktop(d);
+            return true;
+        }
+    }
+
+    /// <summary>Windows hides keys that go to a program with more rights than this one.</summary>
+    public bool SeesKeys
+    {
+        get
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out int id);
+            return id == 0 || id == Environment.ProcessId || SeesKeysOf(id);
+        }
+    }
+
+    internal static bool SeesKeysOf(int process)
+    {
+        var p = OpenProcess(0x1000, false, process);
+        if (p == 0) return Marshal.GetLastPInvokeError() != 5;
+        try { return Level(p) is not { } level || level <= (_ownLevel ??= Level(-1) ?? int.MaxValue); }
+        finally { CloseHandle(p); }
+    }
+    private static int? _ownLevel;
+
+    /// <summary>A process's integrity level: 0x2000 for normal programs, 0x3000 for administrators. The highest if Windows won't tell.</summary>
+    internal static int? Level(IntPtr process)
+    {
+        if (!OpenProcessToken(process, 8, out var token)) return Marshal.GetLastPInvokeError() == 5 ? int.MaxValue : null;
+        try
+        {
+            var b = stackalloc byte[128];
+            if (!GetTokenInformation(token, 25, b, 128, out _)) return null;
+            byte* sid = *(byte**)b;
+            return *(int*)(sid + 8 + 4 * (sid[1] - 1));
+        }
+        finally { CloseHandle(token); }
+    }
+
     // ---- made-up input ----
+
+    public bool IsDown(int k) => (GetAsyncKeyState(k < 0 ? -k switch { 1 => 1, 2 => 2, 3 => 4, 4 => 5, _ => 6 } : Here(k)) & 0x8000) != 0;
+
+    /// <summary>The number of the key at this place in this computer's layout, which may differ from the other one's.</summary>
+    private static int Here(int code) =>
+        KeyCode.Scan(code) != 0 && MapVirtualKey((uint)(KeyCode.Scan(code) | (KeyCode.Extended(code) ? 0xE000 : 0)), 3) is not 0 and var vk ? (int)vk : KeyCode.Vk(code);
 
     public bool MoveTo(int x, int y)
     {
@@ -249,6 +307,19 @@ internal sealed unsafe class WindowsInput : IInputSystem
     [DllImport("user32")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
     [DllImport("user32", SetLastError = true)] private static extern uint SendInput(uint count, Input* inputs, int size);
+    private delegate void WinEventProc(IntPtr hook, uint what, IntPtr window, int id, int child, uint thread, uint time);
+    [DllImport("user32")] private static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+    [DllImport("user32")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32")] private static extern uint MapVirtualKey(uint code, uint kind);
+    [DllImport("user32")] private static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("kernel32", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int kind, byte* data, int size, out int needed);
     [DllImport("user32")] private static extern bool GetCursorPos(out Point p);
     [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] private static extern IntPtr CreateCursor(IntPtr module, int hotX, int hotY, int width, int height, byte[] and, byte[] xor);

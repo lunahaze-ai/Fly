@@ -58,6 +58,14 @@ internal interface IInputSystem : IDisposable
     bool Button(int button, bool down);
     bool Wheel(int amount, bool sideways);
     bool Key(int code, bool down);
+    /// <summary>What the system says about a key now. Buttons are negative.</summary>
+    bool IsDown(int codeOrButton);
+    /// <summary>False while the lock screen or an administrator prompt (UAC) is up.</summary>
+    bool OnDesktop { get; }
+    /// <summary>False while a window is in front whose keys the system hides from this program: they would be typed on the wrong computer.</summary>
+    bool SeesKeys { get; }
+    /// <summary>The system took the mouse and keyboard away, for example for the lock screen. Releases may have been missed.</summary>
+    event Action? Interrupted;
     /// <summary>Hides the pointer while it is on the other computer.</summary>
     void Park();
     void Unpark(int x, int y);

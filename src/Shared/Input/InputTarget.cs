@@ -2,12 +2,16 @@ namespace Fly;
 
 /// <summary>The computer that is being used from the other one. Plays the events, and lets go of everything when the visit ends for any reason.</summary>
 /// <param name="busy">True while this computer's own mouse is on the other one: both at once would go in circles.</param>
-internal sealed class InputTarget(IInputSystem system, Func<bool> busy)
+/// <param name="held">Whether someone holds a key or button (negative) down on this computer itself.</param>
+internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int, bool>? held = null)
 {
     private readonly Lock _lock = new();
     private readonly HashSet<int> _keys = [], _buttons = [];
     private Edge _back;
     private int _visit;
+    private int? _ended;
+    private readonly Dictionary<int, bool> _owed = []; // releases that aren't confirmed yet, and whether the system took them
+    private Timer? _retry;
 
     public bool Active { get; private set; }
 
@@ -19,8 +23,9 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy)
             if (e.Kind == InputKind.Enter)
             {
                 Release();
+                _ended = null;
                 (_back, _visit) = (ScreenMap.Opposite((Edge)(e.B & 3)), e.B >> 2);
-                if (busy()) return (_visit, -1);
+                if (busy() || !system.OnDesktop) return (_visit, -1);
                 Active = true;
                 var (x, y) = system.Screens.At(_back, e.A);
                 return Check(system.MoveTo(x, y));
@@ -35,11 +40,13 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy)
                     if (s.Crossed is { } along && _buttons.Count == 0) { Release(); return (_visit, along); }
                     return Check(system.MoveTo(s.X, s.Y));
                 case InputKind.Button:
-                    if (e.B == 1) _buttons.Add(e.A); else if (!_buttons.Remove(e.A)) return null;
-                    return Check(system.Button(e.A, e.B == 1));
+                    if (e.B == 1) { _buttons.Add(e.A); _owed.Remove(-e.A); } else if (!_buttons.Remove(e.A)) return null;
+                    if (e.B == 0) return Check(LetGo(-e.A));
+                    return Check(system.Button(e.A, true));
                 case InputKind.Key:
-                    if (e.B == 1) _keys.Add(e.A); else if (!_keys.Remove(e.A)) return null;
-                    return Check(system.Key(e.A, e.B == 1));
+                    if (e.B == 1) { _keys.Add(e.A); _owed.Remove(e.A); } else if (!_keys.Remove(e.A)) return null;
+                    if (e.B == 0) return Check(LetGo(e.A));
+                    return Check(system.Key(e.A, true));
                 default: return Check(system.Wheel(e.A, e.B == 1));
             }
         }
@@ -58,10 +65,52 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy)
         lock (_lock)
         {
             Active = false;
-            foreach (int k in _keys) system.Key(k, false);
-            foreach (int b in _buttons) system.Button(b, false);
+            foreach (int k in _keys) LetGo(k);
+            foreach (int b in _buttons) LetGo(-b);
             _keys.Clear();
             _buttons.Clear();
         }
     }
+
+    /// <summary>This computer ends the visit. The other one has to hear of it: see <see cref="TakeEnded"/>.</summary>
+    public bool End()
+    {
+        lock (_lock)
+        {
+            if (!Active) return false;
+            Release();
+            _ended = _visit;
+            return true;
+        }
+    }
+
+    /// <summary>The visit that ended here, once.</summary>
+    public int? TakeEnded() { lock (_lock) { var v = _ended; _ended = null; return v; } }
+
+    /// <summary>
+    /// Releases a key or button (negative). During a UAC prompt, on the lock screen and in front of an administrator's window
+    /// the system refuses that, sometimes without saying so. So this looks again later, until the key is really up.
+    /// </summary>
+    private bool LetGo(int k)
+    {
+        bool sent = k < 0 ? system.Button(-k, false) : system.Key(k, false);
+        _owed[k] = sent;
+        (_retry ??= new Timer(_ => Retry())).Change(RetryAfter, Timeout.Infinite);
+        return sent;
+    }
+
+    private const int RetryAfter = 250;
+
+    private void Retry()
+    {
+        lock (_lock)
+        {
+            foreach (var (k, sent) in _owed.ToArray())
+                if (sent && !system.IsDown(k) || held?.Invoke(k) == true) _owed.Remove(k); // up, or someone presses it here
+                else LetGo(k);
+        }
+    }
+
+    /// <summary>Releases that the system hasn't confirmed.</summary>
+    public int Owed { get { lock (_lock) return _owed.Count; } }
 }
