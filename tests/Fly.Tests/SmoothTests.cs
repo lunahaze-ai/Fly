@@ -4,6 +4,7 @@ using System.Diagnostics;
 namespace Fly.Tests;
 
 /// <summary>How far the pointer stays behind the hand, measured the way it is felt: the mouse goes on moving, whatever happens to the network.</summary>
+[Collection("Input")] // one after another: what InputLane.Lose drops would be missing in all of them
 public class SmoothTests
 {
     /// <summary>Moves at a steady rate and notes when the other computer's pointer gets to each place.</summary>

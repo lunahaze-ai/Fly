@@ -4,6 +4,7 @@ using System.Net;
 namespace Fly.Tests;
 
 /// <summary>The guard's protocol, with a made-up mouse.</summary>
+[Collection("Input")] // one after another: what InputLane.Lose drops would be missing in all of them
 public class GuardTests
 {
     private static async Task Until(Func<bool> f, string what, int ms = 8000)

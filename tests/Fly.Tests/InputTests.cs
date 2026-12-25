@@ -4,6 +4,7 @@ using System.Diagnostics;
 namespace Fly.Tests;
 
 /// <summary>Mouse and keyboard sharing with made-up computers: nothing here touches the real pointer.</summary>
+[Collection("Input")] // one after another: what InputLane.Lose drops would be missing in all of them
 public class InputTests
 {
     private const int A = 0x41 << 16 | 0x1E, Ctrl = 0xA2 << 16 | 0x1D, Alt = 0xA4 << 16 | 0x38, Backspace = 0x08 << 16 | 0x0E, Shift = 0xA0 << 16 | 0x2A;
