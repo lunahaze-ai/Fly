@@ -54,7 +54,7 @@ internal sealed class InputLink : IDisposable
 
     /// <summary>Something that the user can't see keeps the mouse or keyboard from working. Each is told now and then, not every time.</summary>
     public event Action<InputNotice>? Noticed;
-    private readonly long[] _told = new long[3]; // when it may be told again
+    private readonly long[] _told = new long[4]; // when it may be told again
     private void Tell(InputNotice what)
     {
         long now = Environment.TickCount64, next = Interlocked.Read(ref _told[(int)what]);
@@ -348,7 +348,8 @@ internal sealed class InputLink : IDisposable
         bool crossed = along is >= 0 and <= 65535;
         (int, int)? used = crossed && p.Length == InputServer.BackSize ? (BinaryPrimitives.ReadInt32BigEndian(p[8..]), BinaryPrimitives.ReadInt32BigEndian(p[12..])) : null;
         int visit = BinaryPrimitives.ReadInt32BigEndian(p);
-        if (along == InputTarget.Locked && Source.Away && visit == Source.Visit && Volatile.Read(ref _guard) is null) Tell(InputNotice.PeerLocked);
+        if (along is InputTarget.Locked or InputTarget.Administrator && Source.Away && visit == Source.Visit && Volatile.Read(ref _guard) is null)
+            Tell(along == InputTarget.Locked ? InputNotice.PeerLocked : InputNotice.PeerAdministrator);
         Source.Return(crossed ? along : null, visit, used);
         UseWaitingGuard();
     }

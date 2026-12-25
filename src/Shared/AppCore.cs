@@ -145,7 +145,8 @@ internal sealed class AppCore : IHost, IDisposable
         var (title, text) = n switch
         {
             InputNotice.AdministratorHere => ("The mouse can't cross now", "An administrator window is in front. Click another window first."),
-            InputNotice.CantType => ($"{PeerName} can't click or type here now", "An administrator window is in front. Click another window with this computer's own mouse. To allow it, click here and set up Lock screen and UAC."),
+            InputNotice.CantType => ($"{PeerName} can't click or type here now", "Windows keeps Fly out of administrator windows. To allow it, use this computer's own mouse: click here, then Set up next to Lock screen and UAC."),
+            InputNotice.PeerAdministrator => ($"An administrator window is in front on {PeerName}", $"The mouse came back. To use such windows, set up Lock screen and UAC in Fly's settings on {PeerName}."),
             _ => ($"{PeerName} is locked or asks for permission", $"The mouse came back. To use it there, set up Lock screen and UAC in Fly's settings on {PeerName}."),
         };
         _shell.Notify(title, text, () => { OpenPanel(); Model.Page = 2; });

@@ -249,6 +249,15 @@ public class InputTests
         for (int i = 0; i < 5; i++) Assert.False(t.A.Push(t.La.Source, 5, 0));
         await Task.Delay(100);
         Assert.Equal(["A PeerLocked", "B CantType", "A AdministratorHere"], told); // each once
+        // Windows lets the pointer move no more: it comes home, and A says why.
+        t.A.SeesKeys = t.B.SeesKeys = true;
+        await Until(() => t.La.Source.CanLeave, "may go again");
+        await t.Cross();
+        (t.B.SeesKeys, t.B.Refuse) = (false, true);
+        t.A.Push(t.La.Source, 5, 0);
+        await Until(() => !t.La.Source.Away && !t.A.Hidden, "back from the administrator's window", 1000);
+        await Until(() => told.Contains("A PeerAdministrator"), "says why");
+        t.B.Refuse = false;
     }
 
     [Fact] public void StaysWhereTheKeysCanBeSeen()

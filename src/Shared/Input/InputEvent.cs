@@ -84,6 +84,8 @@ internal enum InputNotice
     CantType,
     /// <summary>The mouse came back, because the other computer is locked or shows a UAC prompt.</summary>
     PeerLocked,
+    /// <summary>The mouse came back, because an administrator's window is in front there.</summary>
+    PeerAdministrator,
 }
 
 /// <summary>What the system has to offer for sharing the mouse and keyboard.</summary>

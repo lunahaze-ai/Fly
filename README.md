@@ -120,7 +120,7 @@ This installs a small service, a copy of Fly in `C:\Program Files\Fly Guard`. Th
 Without it:
 
 - The mouse goes back when the controlled computer is locked or shows a UAC prompt.
-- While an administrator window is in front on the controlled computer, such as Task Manager or an administrator's terminal, you can move the pointer there and bring it back, but not click or type.
+- While an administrator window is in front on the controlled computer, such as Task Manager or an administrator's terminal, you can't click or type in it. Fly puts that window aside as soon as you move the mouse on, or brings the mouse back if Windows doesn't allow that.
 - Fly tells you when one of these happens.
 
 While an administrator window is in front on the computer you sit at, the pointer stays there, because your typing would go to that window.

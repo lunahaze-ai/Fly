@@ -82,7 +82,8 @@ internal sealed unsafe class WindowsInput : IInputSystem
         GC.KeepAlive(onSwitch);
         Unhook();
         _blank?.Dispose();
-        _blank = null;
+        _focus?.Dispose();
+        (_blank, _focus) = (null, null);
     }
 
     private void SetHooks()
@@ -311,9 +312,54 @@ internal sealed unsafe class WindowsInput : IInputSystem
         var (nx, ny) = Absolute(x, y, Screens.Bounds);
         if (!Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 })) return false;
         if (before == (x, y) || Position != before) return _stuck.Moved();
-        // In front of an administrator's window Windows says yes and does nothing. This way it may still move.
-        SetCursorPos(x, y);
-        return Position != before || Clipped(x, y) ? _stuck.Moved() : _stuck.Still(Environment.TickCount64);
+        // In front of an administrator's window Windows says yes and does nothing, whichever way the pointer is moved.
+        if (!SeesKeys)
+        {
+            if (!TakeFocus()) return false;
+            Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 });
+            return Position != before;
+        }
+        return Clipped(x, y) ? _stuck.Moved() : _stuck.Still(Environment.TickCount64);
+    }
+
+    private Focus? _focus; // hook thread only
+    private long _refused;
+
+    /// <summary>
+    /// Brings a window of this program to the front, so that an administrator's window no longer is and the pointer lives again.
+    /// Windows doesn't always allow that.
+    /// </summary>
+    private bool TakeFocus()
+    {
+        if (_attach is not null || Environment.TickCount64 < _refused || _hooks is not { } hooks) return false;
+        hooks.Post(_ =>
+        {
+            _focus ??= new Focus();
+            _focus.Show();
+            SetForegroundWindow(_focus.Handle);
+        }, null);
+        for (int i = 0; i < 20; i++)
+        {
+            Thread.Sleep(10);
+            if (SeesKeys) return true;
+        }
+        _refused = Environment.TickCount64 + 1000;
+        hooks.Post(_ => _focus?.Hide(), null);
+        return false;
+    }
+
+    /// <summary>Nobody sees it, and it goes as soon as another window is used.</summary>
+    private sealed class Focus : Form
+    {
+        public Focus()
+        {
+            (FormBorderStyle, ShowInTaskbar, StartPosition, Opacity, Text) = (FormBorderStyle.None, false, FormStartPosition.Manual, 0.01, "Fly");
+            AutoScaleMode = AutoScaleMode.None;
+            Bounds = new Rectangle(Screen.PrimaryScreen!.Bounds.Location, new Size(1, 1));
+        }
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80; return p; } } // not in Alt+Tab
+        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Hide(); }
     }
 
     private readonly Stuck _stuck = new();
@@ -411,6 +457,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     [DllImport("user32")] private static extern IntPtr MonitorFromPoint(Point p, uint flags);
     [DllImport("shcore")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out int x, out int y);
     [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("kernel32", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
     [DllImport("kernel32")] private static extern bool CloseHandle(IntPtr handle);

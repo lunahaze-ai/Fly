@@ -13,8 +13,8 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     private Edge _back;
     private int _visit;
     private (int Visit, int Along)? _ended;
-    /// <summary>In place of the place along the edge: this computer refused, and it did so because of its lock screen or a UAC prompt. Older versions only see that it is negative.</summary>
-    public const int Refused = -1, Locked = -2;
+    /// <summary>In place of the place along the edge: this computer refused, because of its lock screen or a UAC prompt, or because of an administrator's window. Older versions only see that it is negative.</summary>
+    public const int Refused = -1, Locked = -2, Administrator = -3;
     /// <summary>A click or key was dropped, because the system would have kept it from the window in front. Comes on the thread that plays.</summary>
     public event Action? Dropped;
     private Arrival _arrival;
@@ -29,7 +29,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     public bool Active { get; private set; }
     public IInputSystem System => system;
 
-    /// <returns>When the pointer went back: the visit that ended and the place along the edge, or <see cref="Refused"/> or <see cref="Locked"/>.</returns>
+    /// <returns>When the pointer went back: the visit that ended and the place along the edge, or one of <see cref="Refused"/>, <see cref="Locked"/> and <see cref="Administrator"/>.</returns>
     public (int Visit, int Along)? Play(InputEvent e)
     {
         lock (_lock)
@@ -56,7 +56,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 return null;
             }
             if (!Active) return null; // still on its way when the visit ended
-            // The system would say yes and do nothing. The pointer still moves, so the visit goes on. Releases are made up for later.
+            // The system would say yes and do nothing. The next movement frees the pointer or ends the visit. Releases are made up for later.
             if ((e.Kind == InputKind.Wheel || e.Kind is InputKind.Button or InputKind.Key && e.B == 1) && !system.SeesKeys) { Dropped?.Invoke(); return null; }
             switch (e.Kind)
             {
@@ -101,7 +101,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
         return (_visit, Why);
     }
 
-    private int Why => system.OnDesktop ? Refused : Locked;
+    private int Why => !system.OnDesktop ? Locked : system.SeesKeys ? Refused : Administrator;
 
     /// <summary>Ends the visit and lets go of all keys and buttons.</summary>
     public void Release()
