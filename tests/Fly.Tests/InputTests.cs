@@ -41,7 +41,8 @@ public class InputTests
         public InFront Front(int x, int y) => Shows;
         public void Park() => Hidden = true;
         public void Unpark(int x, int y) { Position = (x, y); Hidden = false; }
-        public void Listen(InputSource? s) { }
+        public InputSource? Heard;
+        public void Listen(InputSource? s) => Heard = s;
         public string? Rival() => Other;
         public bool CanPlay { get; set; } = true;
         public void Dispose() { }
@@ -231,11 +232,13 @@ public class InputTests
         using var t = await new Two().Start();
         var told = new ConcurrentQueue<string>();
         t.La.Noticed += n => told.Enqueue($"A {n}");
-        t.Lb.Noticed += n => told.Enqueue($"B {n}");
+        int locked = 0;
+        t.Lb.Noticed += n => { if (n == InputNotice.LockedHere) locked++; else told.Enqueue($"B {n}"); };
         await t.Cross();
         t.B.OnDesktop = false; t.B.Interrupt(); // the password screen, or UAC
         await Until(() => !t.La.Source.Away && !t.A.Hidden, "back on A");
         await Until(() => told.Count == 1, "A says why");
+        Assert.Equal(1, locked);
         t.B.OnDesktop = true;
         await Task.Delay(1050);
         await t.Cross();
@@ -258,6 +261,51 @@ public class InputTests
         await Until(() => !t.La.Source.Away && !t.A.Hidden, "back from the administrator's window", 1000);
         await Until(() => told.Contains("A PeerAdministrator"), "says why");
         t.B.Refuse = false;
+    }
+
+    /// <summary>With an administrator's window in front here, the hook is deaf and only the pointer's place is known.</summary>
+    [Fact] public void CrossesWithoutTheHook()
+    {
+        var pc = new Computer { SeesKeys = false };
+        var sent = new List<InputEvent>();
+        bool ready = true;
+        var how = Crossing.Edge;
+        long now = 10_000;
+        var s = new InputSource(pc, () => Edge.Right, () => ready, sent.Add, null, () => how) { Rest = 0, Clock = () => now };
+        var e = new BlindEdge(pc);
+        bool Look(int x, int y, double idle = 0) { now += 15; return e.Look(x, y, Edge.Right, idle) is { } p && s.Wants(x, y, p.X, p.Y); }
+        Assert.False(Look(999, 400)); // it was there before
+        for (int i = 0; i < 50; i++) Assert.False(Look(999, 400)); // someone types
+        Assert.False(Look(900, 400));
+        Assert.True(Look(999, 410));
+        ready = false;
+        Assert.False(Look(900, 400) || Look(999, 400));
+        ready = true;
+        Assert.True(Look(999, 401)); // still pushing
+        Assert.False(Look(999, 401, 200)); // stopped
+        Assert.False(Look(999, 401)); // only typing
+        Assert.False(Look(900, 400) || Look(900, 799) || Look(0, 400)); // other edges
+        // After a push, if the user wants it so.
+        how = Crossing.Push;
+        Assert.False(Look(900, 400));
+        int looks = 1;
+        while (!Look(999, 400)) Assert.True(++looks < 30);
+        Assert.InRange(looks * 15, EdgeGate.Push, EdgeGate.Push + 60);
+        how = Crossing.Shortcut;
+        Assert.False(Look(900, 400) || Look(999, 400));
+        // What the hook saw last is out of date: this button and key were released in that window.
+        s.Button(1, true); s.Key(A, true, 0);
+        int held = 0;
+        s.Held += () => held++;
+        s.Stay();
+        Assert.True(s.Blocked && held == 1 && !s.Away && sent.Count == 0);
+        Assert.True(s.Go(999, 400, 5, 0, [Ctrl]));
+        Assert.True(s.Away && pc.Hidden && !s.Blocked);
+        Assert.Equal([InputKind.Enter, InputKind.Key, InputKind.Move], sent.Select(i => i.Kind));
+        Assert.False(s.Holds(-1) || s.Holds(A));
+        Assert.False(s.Key(Ctrl, false, 1)); // its release belongs to this computer
+        Assert.Equal(new(InputKind.Key, Ctrl, 0), sent[^1]);
+        Assert.False(s.Go(999, 400, 5, 0, []));
     }
 
     [Fact] public void StaysWhereTheKeysCanBeSeen()

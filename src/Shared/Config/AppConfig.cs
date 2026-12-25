@@ -34,6 +34,8 @@ internal sealed class AppConfig
     public int ClipboardAutoLimitMb { get; set; } = 100;
     /// <summary>The program path that the firewall question was already asked for.</summary>
     public string FirewallAskedFor { get; set; } = "";
+    /// <summary>The computer and version of the guard for which the user said "Not now".</summary>
+    public string AccessAskedFor { get; set; } = "";
 }
 
 internal sealed record PeerRecord(Guid DeviceId, string MachineName, string LastIp, int Port, DateTime PairedAt, DateTime LastSeen);

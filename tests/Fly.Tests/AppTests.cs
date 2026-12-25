@@ -21,6 +21,16 @@ public class AppTests
         public void Dispose() { }
     }
 
+    private sealed class FakeGuard : IGuard
+    {
+        public int Asked;
+        public bool NeedsPairing { get; set; } = true;
+        public (string?, string?) State(PeerRecord? peer, bool share) => (null, null);
+        public void Tell(PeerRecord? peer, AppConfig wants) { }
+        public Task ChangeAsync(IPEndPoint? address, Identity me, Guid peer) { Asked++; return Task.CompletedTask; }
+        public void Dispose() { }
+    }
+
     private sealed class FakeApp : SynchronizationContext, IShell, IDisposable
     {
         private readonly BlockingCollection<Action> _todo = [];
@@ -49,7 +59,10 @@ public class AppTests
         public void HidePanel() { }
         public void ShowState(TrayState state, TransferStatus? transfer, string text) { }
         public void ApplyLook() { }
-        public void Notify(string title, string text, Action? click) { }
+        public void Notify(string title, string text, Action? click) => Notes.Enqueue((title, click));
+        public readonly ConcurrentQueue<(string Title, Action? Click)> Notes = new();
+        public FakeGuard Lock = new();
+        public IGuard? Guard => Lock;
         public void PlayArrival() { }
         public Task<string?> AskFolder(string title, string? start) => Task.FromResult<string?>(null);
         public void OpenFolder(string path) { }
@@ -104,5 +117,54 @@ public class AppTests
         a.Do(() => a.Model.Crossing = (int)Crossing.Push);
         Assert.Equal((Crossing.Push, Crossing.Edge), (a.Saved.Crossing, b.Saved.Crossing));
         Assert.Equal((RingSize.Off, RingSize.Medium), (a.Saved.ArrivalRing, b.Saved.ArrivalRing));
+    }
+
+    /// <summary>A's mouse can't use B's lock screen. Once B is unlocked, B offers to change that.</summary>
+    [Fact] public async Task OffersTheLockScreenAfterUnlocking()
+    {
+        using FakeApp a = new(), b = new();
+        a.Do(() => a.Core.Pair(new(IPAddress.Loopback, b.Port)));
+        await Until(() => a.Model.Code is not null && b.Model.Code is not null, "codes");
+        a.Do(() => a.Model.CodesMatch.Execute(null));
+        b.Do(() => b.Model.CodesMatch.Execute(null));
+        await Until(() => a.Core.Link == Link.Connected && b.Core.Link == Link.Connected, "paired");
+        a.Do(() => a.Model.ShareInput = true);
+        await Until(() => b.Model.PeerSide == (int)Edge.Left, "sides agree");
+        b.Do(() => b.Model.ShareInput = true);
+        await Until(() => a.Computer.Heard is { CanLeave: true }, "ready");
+        // Asked as soon as the mouse is shared, and not again after "Not now".
+        await Until(() => { b.Do(b.Core.Tick); return b.Model.AskAccess; }, "asks for access");
+        Assert.True(b.Model.Dialog);
+        b.Do(() => b.Model.CloseDialog.Execute(null));
+        b.Do(b.Core.Tick);
+        Assert.False(b.Model.AskAccess || b.Model.Dialog);
+        Assert.NotEqual("", b.Saved.AccessAskedFor);
+        Assert.Equal(0, b.Lock.Asked);
+        // "Allow" starts the setup at once.
+        await Until(() => { a.Do(a.Core.Tick); return a.Model.AskAccess; }, "asks for access on A");
+        a.Do(() => a.Model.AllowAccess.Execute(null));
+        await Until(() => a.Lock.Asked == 1, "sets it up");
+        a.Do(a.Core.Tick);
+        Assert.False(a.Model.AskAccess);
+        Assert.Equal("", a.Saved.AccessAskedFor);
+        bool Offered() => b.Notes.Any(n => n.Title.StartsWith("Unlock this computer"));
+
+        a.Computer.Position = (999, 400);
+        Assert.True(a.Computer.Push(a.Computer.Heard!, 5, 0));
+        await Until(() => b.Computer.Position.X < 100, "arrived");
+        b.Computer.OnDesktop = false; b.Computer.Interrupt();
+        await Until(() => !a.Computer.Heard!.Away, "back");
+        await Until(() => a.Notes.Any(n => n.Title.Contains("is locked")), "A hears why");
+        b.Do(b.Core.Tick);
+        Assert.False(Offered()); // nobody would see it
+        b.Computer.OnDesktop = true;
+        b.Do(b.Core.Tick);
+        Assert.True(Offered());
+        b.Do(() => b.Notes.Last().Click!());
+        await Until(() => b.Lock.Asked == 1, "one click is enough");
+        Assert.Equal(2, b.Model.Page);
+        int notes = b.Notes.Count;
+        b.Do(b.Core.Tick);
+        Assert.Equal(notes, b.Notes.Count);
     }
 }

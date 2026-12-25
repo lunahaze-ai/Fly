@@ -54,7 +54,7 @@ internal sealed class InputLink : IDisposable
 
     /// <summary>Something that the user can't see keeps the mouse or keyboard from working. Each is told now and then, not every time.</summary>
     public event Action<InputNotice>? Noticed;
-    private readonly long[] _told = new long[4]; // when it may be told again
+    private readonly long[] _told = new long[5]; // when it may be told again
     private void Tell(InputNotice what)
     {
         long now = Environment.TickCount64, next = Interlocked.Read(ref _told[(int)what]);
@@ -68,6 +68,7 @@ internal sealed class InputLink : IDisposable
         Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds, How);
         Source.Held += () => Tell(InputNotice.AdministratorHere);
         Target.Dropped += () => Tell(InputNotice.CantType);
+        Target.LockedOut += () => Tell(InputNotice.LockedHere);
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;

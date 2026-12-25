@@ -17,6 +17,8 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     public const int Refused = -1, Locked = -2, Administrator = -3;
     /// <summary>A click or key was dropped, because the system would have kept it from the window in front. Comes on the thread that plays.</summary>
     public event Action? Dropped;
+    /// <summary>The lock screen or a UAC prompt kept the other computer's mouse out. Must not wait.</summary>
+    public event Action? LockedOut;
     private Arrival _arrival;
     private double _restX, _restY;
     private int _movedX, _movedY; // as the other computer counts
@@ -40,7 +42,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 _ended = null;
                 (_back, _visit) = (ScreenMap.Opposite((Edge)(e.B & 3)), e.B >> 2);
                 if (busy()) return (_visit, Refused);
-                if (!system.OnDesktop) return (_visit, Locked);
+                if (!system.OnDesktop) return (_visit, Why());
                 Active = true;
                 _arrival = Arrival.Read(_visit);
                 (_restX, _restY, _movedX, _movedY, Used) = (0, 0, 0, 0, null);
@@ -98,10 +100,15 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     {
         if (ok) return null;
         Release();
-        return (_visit, Why);
+        return (_visit, Why());
     }
 
-    private int Why => !system.OnDesktop ? Locked : system.SeesKeys ? Refused : Administrator;
+    private int Why()
+    {
+        if (system.OnDesktop) return system.SeesKeys ? Refused : Administrator;
+        LockedOut?.Invoke();
+        return Locked;
+    }
 
     /// <summary>Ends the visit and lets go of all keys and buttons.</summary>
     public void Release()
@@ -124,7 +131,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
         {
             if (!Active) return false;
             Release();
-            _ended = (_visit, Why);
+            _ended = (_visit, Why());
             return true;
         }
     }

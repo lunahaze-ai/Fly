@@ -86,6 +86,8 @@ internal enum InputNotice
     PeerLocked,
     /// <summary>The mouse came back, because an administrator's window is in front there.</summary>
     PeerAdministrator,
+    /// <summary>The other computer's mouse was here and had to go, because this computer is locked or shows a UAC prompt.</summary>
+    LockedHere,
 }
 
 /// <summary>What the system has to offer for sharing the mouse and keyboard.</summary>

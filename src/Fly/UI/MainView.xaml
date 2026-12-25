@@ -153,6 +153,12 @@
                 <TextBlock Style="{StaticResource Caption}" Text="Received files stay. You can pair again later." Margin="0,2,0,16" />
                 <UniformGrid Rows="1" Margin="-4,0"><Button Margin="4,0" Content="Cancel" Command="{Binding CloseDialog}" /><Button Style="{StaticResource Primary}" Margin="4,0" Content="Unpair" Command="{Binding Remove}" AutomationProperties.Name="Confirm unpair" /></UniformGrid>
             </StackPanel>
+            <StackPanel Visibility="{Binding AskAccess, Converter={StaticResource Show}}">
+                <TextBlock Style="{StaticResource Strong}"><Run Text="Let" /> <Run Text="{Binding Peer, Mode=OneWay}" /> <Run Text="use this whole computer?" /></TextBlock>
+                <TextBlock Style="{StaticResource Caption}" Text="Without this, its mouse and keyboard stop at your password screen, UAC prompts and administrator windows." Margin="0,4,0,8" />
+                <TextBlock Style="{StaticResource Caption}" Text="Windows asks for permission, then both computers show a code. Allow it only if you trust that computer as much as this one." Margin="0,0,0,16" />
+                <UniformGrid Rows="1" Margin="-4,0"><Button Style="{StaticResource Primary}" Margin="4,0" Content="Allow" Command="{Binding AllowAccess}" AutomationProperties.Name="Allow on the lock screen and in UAC prompts" /><Button Margin="4,0" Content="Not now" Command="{Binding CloseDialog}" /></UniformGrid>
+            </StackPanel>
         </StackPanel>
 
         <Border x:Name="DropHint" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Accent}" BorderThickness="2" CornerRadius="7" Visibility="Collapsed" IsHitTestVisible="False"><TextBlock x:Name="DropText" Style="{StaticResource Strong}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>

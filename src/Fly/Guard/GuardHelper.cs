@@ -89,6 +89,9 @@ internal static class GuardHelper
     {
         using var me = WindowsIdentity.GetCurrent();
         if (!me.IsSystem || GuardStore.Load() is not { } peer) return 2;
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => GuardLog.Say($"Crashed: {e.ExceptionObject}");
+        GuardLog.Say($"Started, version {Guard.Version}");
+        (SecureChannel.Waits, Guard.Log) = (true, GuardLog.Say);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var end = EventWaitHandle.OpenExisting(stop);
         using var cts = new CancellationTokenSource();
@@ -112,6 +115,7 @@ internal static class GuardHelper
         var run = Task.Run(() => link.RunAsync(cts.Token));
         var pipe = Task.Run(() => ServePipeAsync(CreatePipe, wishes, () => new GuardState(Guard.Version, peer.Peer, link.Connected), cts.Token));
         end.WaitOne();
+        GuardLog.Say("Asked to end");
         cts.Cancel();
         run.Wait(1500);
         target.Release();

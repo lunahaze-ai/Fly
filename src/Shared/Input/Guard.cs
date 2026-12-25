@@ -18,7 +18,9 @@ internal sealed record GuardPeer(Guid Me, string Name, Guid Peer, byte[] Key);
 internal static class Guard
 {
     /// <summary>Raised when the installed guard has to be replaced.</summary>
-    public const int Version = 5;
+    public const int Version = 6;
+    /// <summary>For the guard's log.</summary>
+    public static Action<string> Log = _ => { };
 
     /// <summary>Where the controlling computer keeps the guard's key, next to the normal one.</summary>
     public static Guid KeyId(Guid device) => new(CryptoService.Hash("Fly guard v1"u8.ToArray(), device.ToByteArray()).AsSpan(0, 16));
@@ -46,7 +48,7 @@ internal static class Guard
             using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
             t.CancelAfter(TimeSpan.FromSeconds(5));
             using var close = t.Token.Register(s.Dispose);
-            await s.ConnectAsync(address, t.Token);
+            await SecureChannel.ConnectAsync(s, address, t.Token);
             return s;
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException)
@@ -82,7 +84,7 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
                 if (Allowed() && address() is { } to && await ServeAsync(to, ct)) wait = 0;
             }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
-            catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException) { }
+            catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException) { Guard.Log($"{e.GetType().Name}{(e is SocketException x ? $" {x.SocketErrorCode}" : "")}"); }
             finally { if (Connected) wait = 0; Connected = false; }
             wait = Math.Min(wait + 2000, 15_000);
             try { await _wake.WaitAsync(wait, ct); } catch (OperationCanceledException) { return; }
@@ -94,6 +96,7 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop);
         cts.CancelAfter(TimeSpan.FromSeconds(10));
         using var s = await Guard.DialAsync(to, cts.Token);
+        Guard.Log("Reached the other computer");
         using var close = cts.Token.Register(s.Dispose); // see SecureChannel.CloseOn
         var (ch, id) = await Handshake.ConnectSessionAsync(s, new Identity(peer.Me, Handshake.CleanName(peer.Name), 0), peer.Key, cts.Token, Handshake.ModeGuard);
         using var _ = ch;
@@ -101,6 +104,7 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
         await ch.SendAsync(Msg.Input, default, cts.Token);
         if ((await ch.ReceiveAsync(cts.Token)).Type != Msg.Pong) return false; // sharing is off there
         Connected = true;
+        Guard.Log("Connected");
         try { await InputServer.RunAsync(ch, () => Allowed() ? target : null, target, cts); }
         finally { target.Release(); } // whatever happened: no key stays down
         return true;

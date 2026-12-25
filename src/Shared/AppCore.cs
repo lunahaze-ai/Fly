@@ -142,14 +142,50 @@ internal sealed class AppCore : IHost, IDisposable
     /// <summary>Without a word it would look as if the connection were broken.</summary>
     private void Explain(InputNotice n)
     {
+        if (n == InputNotice.LockedHere) { _lockedOut = true; return; } // nobody would see it now
         var (title, text) = n switch
         {
-            InputNotice.AdministratorHere => ("The mouse can't cross now", "An administrator window is in front. Click another window first."),
+            InputNotice.AdministratorHere => ("The mouse can't cross now", "Windows keeps the mouse with the administrator window in front. Click another window first."),
             InputNotice.CantType => ($"{PeerName} can't click or type here now", "Windows keeps Fly out of administrator windows. To allow it, use this computer's own mouse: click here, then Set up next to Lock screen and UAC."),
             InputNotice.PeerAdministrator => ($"An administrator window is in front on {PeerName}", $"The mouse came back. To use such windows, set up Lock screen and UAC in Fly's settings on {PeerName}."),
-            _ => ($"{PeerName} is locked or asks for permission", $"The mouse came back. To use it there, set up Lock screen and UAC in Fly's settings on {PeerName}."),
+            _ => ($"{PeerName} is locked or asks for permission", $"The mouse came back. Unlock {PeerName} with its own keyboard. If it runs Windows, Fly there then offers to set this up."),
         };
         _shell.Notify(title, text, () => { OpenPanel(); Model.Page = 2; });
+    }
+
+    private bool _lockedOut, _offered;
+
+    /// <summary>Right after the user had to walk over to this computer to unlock it. Once, until Fly starts again.</summary>
+    private void OfferGuard(IGuard guard)
+    {
+        if (!_lockedOut || _shell.Input is not { OnDesktop: true }) return;
+        _lockedOut = false;
+        if (_offered || !Config.ShareInput || _node.Peer is null || !guard.NeedsPairing) return;
+        _offered = true;
+        _shell.Notify($"Unlock this computer from {PeerName}?", "Click here to set it up. Windows asks for permission, then both computers show a code.",
+            () => { OpenPanel(); Model.Page = 2; if (guard.NeedsPairing) ChangeGuard(); });
+    }
+
+    private bool _asked, _told;
+    private string AccessFor => $"{_node.Peer?.DeviceId:N} {Fly.Guard.Version}";
+
+    /// <summary>
+    /// As soon as both computers share the mouse. Without the guard they feel like one only until the first password. The question
+    /// waits in the panel, and a notification leads there: a UAC prompt out of nowhere would be the wrong thing to say yes to.
+    /// </summary>
+    private void AskAccess(IGuard guard)
+    {
+        bool ask = !_asked && Link == Link.Connected && Config.ShareInput && _input is { Trouble: null, InUse: false } && guard.NeedsPairing && Config.AccessAskedFor != AccessFor;
+        Model.AskAccess = ask;
+        if (!ask || _told) return;
+        _told = true;
+        if (!_shell.PanelVisible) _shell.Notify("One more step", $"Let {PeerName} also use this computer's password screen and UAC prompts. Click to allow it.", OpenPanel);
+    }
+
+    public void SkipAccess()
+    {
+        Config.AccessAskedFor = AccessFor;
+        _store.SaveConfig(Config);
     }
 
     private void ShowProblem() => Model.Problem = _node.ListenProblem ?? _node.Discovery.Problem;
@@ -166,6 +202,8 @@ internal sealed class AppCore : IHost, IDisposable
         if (_shell.Guard is not { } guard) return;
         guard.Tell(_node.Peer, Config);
         if (_changingGuard) return;
+        OfferGuard(guard);
+        AskAccess(guard);
         (Model.GuardText, Model.GuardButton) = guard.State(_node.Peer, Config.ShareInput);
     }
 
@@ -364,10 +402,11 @@ internal sealed class AppCore : IHost, IDisposable
     public async void ChangeGuard()
     {
         if (_changingGuard || _shell.Guard is not { } guard || _node.Peer is null && guard.NeedsPairing) return;
-        _changingGuard = true;
+        (_changingGuard, _asked, Model.AskAccess) = (true, true, false); // asks again with the next start, if it comes to nothing
         (Model.GuardText, Model.GuardButton) = ("Waiting for you to allow it…", null);
         try
         {
+            if (!guard.NeedsPairing) SkipAccess(); // removed on purpose, so don't ask for it again
             var address = guard.NeedsPairing ? await Task.Run(_node.AnnounceGuardAsync) : null;
             await guard.ChangeAsync(address, _node.Me, _node.Peer?.DeviceId ?? default);
         }

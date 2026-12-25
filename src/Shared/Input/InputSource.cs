@@ -61,13 +61,52 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             Blocked = !system.SeesKeys;
             if (Blocked) Held?.Invoke();
             if (Blocked || !system.OnDesktop) return false;
-            Enter(x, y, way, along, false);
-            foreach (int k in _localKeys) if (KeyCode.IsModifier(k)) send(new(InputKind.Key, k, 1));
-            var (rx, ry) = system.Screens.Rest(x, y, tx - x, ty - y, way);
-            Send(rx, ry);
+            Cross(x, y, tx - x, ty - y, way, along);
         }
         system.Park();
         return true;
+    }
+
+    /// <summary>Under the lock.</summary>
+    private void Cross(int x, int y, int dx, int dy, Edge way, int along)
+    {
+        Enter(x, y, way, along, false);
+        foreach (int k in _localKeys) if (KeyCode.IsModifier(k)) send(new(InputKind.Key, k, 1));
+        var (rx, ry) = system.Screens.Rest(x, y, dx, dy, way);
+        Send(rx, ry);
+    }
+
+    /// <summary>For a pointer that the hook can't see, because of the window in front: this movement would cross. See <see cref="BlindEdge"/>.</summary>
+    public bool Wants(int x, int y, int dx, int dy)
+    {
+        lock (_lock)
+        {
+            if (!CanLeave || !system.OnDesktop) return false;
+            var step = system.Screens.Step(x, y, dx, dy, edge());
+            return step.Crossed is not null && _gate.Opens(step.X, step.Y, dx, dy, edge(), Clock());
+        }
+    }
+
+    /// <summary>Follows <see cref="Wants"/>, once the window in front is out of the way.</summary>
+    /// <param name="held">The modifier keys that are down. Whatever else was seen before that window came is out of date.</param>
+    public bool Go(int x, int y, int dx, int dy, IEnumerable<int> held)
+    {
+        lock (_lock)
+        {
+            if (!CanLeave || system.Screens.Step(x, y, dx, dy, edge()).Crossed is not { } along) return false;
+            _localButtons.Clear(); _localKeys.Clear();
+            foreach (int k in held) _localKeys.Add(k);
+            Cross(x, y, dx, dy, edge(), along);
+        }
+        system.Park();
+        return true;
+    }
+
+    /// <summary>Follows <see cref="Wants"/>, when the window in front stays in the way.</summary>
+    public void Stay()
+    {
+        lock (_lock) { if (Away) return; Blocked = true; }
+        Held?.Invoke();
     }
 
     private void Enter(int x, int y, Edge way, int along, bool jump)

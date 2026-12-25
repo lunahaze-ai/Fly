@@ -101,16 +101,45 @@ internal sealed class SecureChannel : IDisposable
         return t == type ? p : throw new ProtocolException($"Expected {type}, got {t}.");
     }
 
+    /// <summary>
+    /// Every call keeps a thread until it is done, as in the oldest programs. For the guard: some VPN programs put a layer into
+    /// Windows networking that reports a call without a waiting thread as done twice to a process with the system's rights, and
+    /// .NET ends the process then. With the same layer, closing the socket doesn't end a call that waits, so none waits for long.
+    /// </summary>
+    public static volatile bool Waits;
+
+    public static async ValueTask ConnectAsync(Socket s, IPEndPoint to, CancellationToken ct)
+    {
+        if (!Waits) { await s.ConnectAsync(to, ct); return; }
+        await Task.Run(() =>
+        {
+            s.Blocking = false;
+            try { s.Connect(to); }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { Wait(s, SelectMode.SelectWrite, ct); }
+            if (s.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.Error) is int and not 0 and var error) throw new SocketException(error);
+            s.Blocking = true;
+        }, ct);
+    }
+
+    private static void Wait(Socket s, SelectMode what, CancellationToken ct)
+    {
+        while (!s.Poll(50_000, what))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (what == SelectMode.SelectWrite && s.Poll(0, SelectMode.SelectError)) break;
+        }
+    }
+
     public static async ValueTask SendAllAsync(Socket s, ReadOnlyMemory<byte> data, CancellationToken ct)
     {
-        while (data.Length > 0) data = data[await s.SendAsync(data, SocketFlags.None, ct)..];
+        while (data.Length > 0) data = data.Slice(Waits ? await Task.Run(() => { Wait(s, SelectMode.SelectWrite, ct); return s.Send(data.Span); }, ct) : await s.SendAsync(data, SocketFlags.None, ct));
     }
 
     public static async ValueTask ReadExactAsync(Socket s, Memory<byte> into, CancellationToken ct)
     {
         while (into.Length > 0)
         {
-            int n = await s.ReceiveAsync(into, SocketFlags.None, ct);
+            int n = Waits ? await Task.Run(() => { Wait(s, SelectMode.SelectRead, ct); return s.Receive(into.Span); }, ct) : await s.ReceiveAsync(into, SocketFlags.None, ct);
             if (n == 0) throw new EndOfStreamException("The other computer closed the connection.");
             into = into[n..];
         }

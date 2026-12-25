@@ -59,6 +59,32 @@ public class GuardTests
         public void Dispose() { _stop.Cancel(); La?.Dispose(); P.Dispose(); }
     }
 
+    /// <summary>As the real guard does it: no network call goes on without a thread that waits for it.</summary>
+    [Fact] public async Task WorksWithCallsThatWait()
+    {
+        SecureChannel.Waits = true;
+        try
+        {
+            await TheOtherComputerWorksThroughTheGuard();
+            // A silent network: the connection still ends when it should.
+            using var deaf = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            deaf.Bind(new IPEndPoint(IPAddress.Loopback, 0)); deaf.Listen();
+            var there = deaf.LocalEndPoint!;
+            using var s = await Guard.DialAsync((IPEndPoint)deaf.LocalEndPoint!, default);
+            using var stop = new CancellationTokenSource(100);
+            using var close = stop.Token.Register(s.Dispose);
+            var clock = Stopwatch.StartNew();
+            await Assert.ThrowsAnyAsync<Exception>(async () => await SecureChannel.ReadExactAsync(s, new byte[1], stop.Token));
+            Assert.InRange(clock.ElapsedMilliseconds, 0, 2000);
+            deaf.Close(); // nobody listens there any more
+            var refused = await Assert.ThrowsAsync<System.Net.Sockets.SocketException>(async () => { using var n = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp); using var t = new CancellationTokenSource(8000); await SecureChannel.ConnectAsync(n, (IPEndPoint)there, t.Token); });
+            Assert.Equal(System.Net.Sockets.SocketError.ConnectionRefused, refused.SocketErrorCode);
+            var bound = typeof(System.Net.Sockets.SafeSocketHandle).GetField("_iocpBoundHandle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (OperatingSystem.IsWindows()) Assert.Null(bound!.GetValue(s.SafeHandle)); // what the VPN program's layer gets wrong was never used
+        }
+        finally { SecureChannel.Waits = false; }
+    }
+
     [Fact] public async Task TheOtherComputerWorksThroughTheGuard()
     {
         using var w = await new World().Start();

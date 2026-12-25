@@ -10,5 +10,5 @@ internal sealed class FakeHost : IHost
     public void Cancel(Guid t) => Log(); public void Pair(IPEndPoint a) => Calls.Add($"Pair {a}"); public void RemovePeer() => Log();
     public void AllowFirewall() => Log(); public void SkipFirewall() => Log(); public void SendPending() => Log(); public void DismissPending() => Log();
     public void OpenReceiveFolder() => Log(); public void PickReceiveFolder() => Log();
-    public void ConfigChanged() => Log(); public void Restart() => Log(); public void ChangeGuard() { } public void UpdateNow() => Log();
+    public void ConfigChanged() => Log(); public void Restart() => Log(); public void ChangeGuard() => Log(); public void SkipAccess() => Log(); public void UpdateNow() => Log();
 }

@@ -53,7 +53,7 @@ internal static unsafe class GuardService
         Process? helper = null;
         EventWaitHandle? stop = null;
         uint session = uint.MaxValue;
-        long started = 0;
+        long started = 0, wait = 5000;
         void End()
         {
             stop?.Set();
@@ -66,8 +66,10 @@ internal static unsafe class GuardService
         {
             uint now = WTSGetActiveConsoleSessionId();
             if (helper is not null && (now != session || helper.HasExited)) End();
-            // A helper that fails is started again after a while, not all the time.
-            if (helper is not null || now == uint.MaxValue || now == session && Environment.TickCount64 - started < 5000) continue;
+            if (helper is not null && Environment.TickCount64 - started > 60_000) wait = 5000;
+            // A helper that fails is started again after a while, not all the time, and more and more rarely.
+            if (helper is not null || now == uint.MaxValue || now == session && Environment.TickCount64 - started < wait) continue;
+            wait = now == session ? Math.Min(wait * 2, 60_000) : 5000;
             (session, started) = (now, Environment.TickCount64);
             try
             {

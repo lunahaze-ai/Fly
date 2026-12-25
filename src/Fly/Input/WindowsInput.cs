@@ -74,12 +74,21 @@ internal sealed unsafe class WindowsInput : IInputSystem
         WinEventProc onSwitch = (_, _, _, _, _, _, _) => Interrupted?.Invoke();
         var switches = SetWinEventHook(0x0020, 0x0020, 0, onSwitch, 0, 0, 0);
         using var watch = new System.Windows.Forms.Timer { Interval = 1000 };
-        watch.Tick += (_, _) => CheckHooks();
+        watch.Tick += (_, _) => { CheckHooks(); LookForEdge(); };
         watch.Start();
+        // While an administrator's window is in front, the hooks hear nothing, but Windows still tells where the pointer is.
+        _blind = new() { Interval = 15 };
+        _blind.Tick += (_, _) => Blind();
+        WinEventProc onFront = (_, _, _, _, _, _, _) => LookForEdge();
+        var fronts = SetWinEventHook(0x0003, 0x0003, 0, onFront, 0, 0, 0);
+        LookForEdge();
         ready.Set();
         Application.Run();
         UnhookWinEvent(switches);
+        UnhookWinEvent(fronts);
         GC.KeepAlive(onSwitch);
+        GC.KeepAlive(onFront);
+        _blind.Dispose();
         Unhook();
         _blank?.Dispose();
         _focus?.Dispose();
@@ -94,6 +103,80 @@ internal sealed unsafe class WindowsInput : IInputSystem
         _heard = Environment.TickCount64;
         Hooked = _mouse != 0 && _keyboard != 0;
     }
+
+    // ---- an administrator's window in front, here. All of it on the hook thread. ----
+
+    private System.Windows.Forms.Timer? _blind;
+    private BlindEdge? _edge;
+    private (int X, int Y, int Dx, int Dy, long Until)? _going; // waits for the focus
+    private IntPtr _before; // had the focus before the pointer went over
+
+    private void LookForEdge()
+    {
+        bool blind = _attach is null && _source is { Away: false } && !SeesKeys;
+        if (blind == _blind!.Enabled || _going is not null) return;
+        (_edge ??= new(this)).Forget();
+        _blind.Enabled = blind;
+    }
+
+    private void Blind()
+    {
+        long now = Environment.TickCount64;
+        if (_source is not { Away: false } s) { (_blind!.Enabled, _going) = (false, null); return; }
+        if (_going is { } g)
+        {
+            if (Free) _going = null;
+            else if (now < g.Until) return;
+            else { (_going, _refused) = (null, now + 1000); _focus?.Hide(); s.Stay(); return; }
+            _blind!.Enabled = false;
+            int[] buttons = [1, 2, 4, 5, 6];
+            if (!buttons.Any(Down)) s.Go(g.X, g.Y, g.Dx, g.Dy, Modifiers.Where(k => Down(KeyCode.Vk(k))));
+            return;
+        }
+        var (x, y) = Position;
+        if (_edge!.Look(x, y, s.Way, SystemSetup.Idle().TotalMilliseconds) is not { } push || now < _refused) return;
+        if (SeesKeys) { _blind!.Enabled = false; return; }
+        if (Dragging || !s.Wants(x, y, push.X, push.Y)) return;
+        _before = GetForegroundWindow();
+        _going = (x, y, push.X, push.Y, now + 200);
+        ComeToFront();
+        Blind(); // mostly it is done by now
+    }
+
+    private static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+    private static readonly int[] Modifiers =
+    [
+        KeyCode.Make(0x2A, false, 0xA0), KeyCode.Make(0x36, false, 0xA1), KeyCode.Make(0x1D, false, 0xA2), KeyCode.Make(0x1D, true, 0xA3),
+        KeyCode.Make(0x38, false, 0xA4), KeyCode.Make(0x38, true, 0xA5), KeyCode.Make(0x5B, true, 0x5B), KeyCode.Make(0x5C, true, 0x5C),
+    ];
+
+    /// <summary>The window in front is being moved, marks text or shows a menu. Windows doesn't tell about the button itself.</summary>
+    private static bool Dragging
+    {
+        get
+        {
+            var i = new ThreadInfo { Size = sizeof(ThreadInfo) };
+            return GetGUIThreadInfo(0, ref i) && (i.Capture != 0 || (i.Flags & 0x16) != 0);
+        }
+    }
+
+    /// <summary>The mouse is back: whoever typed in that window can go on.</summary>
+    private void GiveBack()
+    {
+        if (_before == 0) return;
+        var t = new System.Windows.Forms.Timer { Interval = 150 }; // Windows must have moved the pointer and got the held keys before, see Unpark and Adopt
+        t.Tick += (_, _) =>
+        {
+            t.Dispose();
+            if (_source is { Away: true } || _before == 0) return;
+            if (_focus is { Visible: true } && GetForegroundWindow() == _focus.Handle) { SetForegroundWindow(_before); _focus.Hide(); }
+            _before = 0;
+        };
+        t.Start();
+    }
+
+    private struct ThreadInfo { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Moving, Caret; public Area CaretAt; }
+    [DllImport("user32")] private static extern bool GetGUIThreadInfo(uint thread, ref ThreadInfo info);
 
     internal bool Hooked { get; private set; }
 
@@ -169,6 +252,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
         if (_source is { Away: true }) return; // already gone again
         _blank?.Hide();
         SetCursorPos(x, y);
+        GiveBack();
     }, null);
 
     public void ShowArrival() => _rings.Do(r => r.Start(Ring));
@@ -332,21 +416,26 @@ internal sealed unsafe class WindowsInput : IInputSystem
     private bool TakeFocus()
     {
         if (_attach is not null || Environment.TickCount64 < _refused || _hooks is not { } hooks) return false;
-        hooks.Post(_ =>
-        {
-            _focus ??= new Focus();
-            _focus.Show();
-            SetForegroundWindow(_focus.Handle);
-        }, null);
+        hooks.Post(_ => ComeToFront(), null);
         for (int i = 0; i < 20; i++)
         {
             Thread.Sleep(10);
-            if (SeesKeys) return true;
+            if (Free) return true;
         }
         _refused = Environment.TickCount64 + 1000;
         hooks.Post(_ => _focus?.Hide(), null);
         return false;
     }
+
+    private void ComeToFront()
+    {
+        _focus ??= new Focus();
+        _focus.Show();
+        SetForegroundWindow(_focus.Handle);
+    }
+
+    /// <summary>While Windows changes the window in front, there is none for a moment.</summary>
+    private bool Free => GetForegroundWindow() != 0 && SeesKeys;
 
     /// <summary>Nobody sees it, and it goes as soon as another window is used.</summary>
     private sealed class Focus : Form

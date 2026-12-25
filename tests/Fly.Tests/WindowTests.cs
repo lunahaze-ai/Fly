@@ -35,6 +35,7 @@ public class WindowTests
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 3; yield return ("8-files", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; yield return ("8-mouse-off", m);
         m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; yield return ("8-input", m);
+        m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskAccess = true; yield return ("9-access", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.ShowCode(new("LAPTOP-B", "847291", default, true)); yield return ("9-guard", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 5; m.TransferPort = "99"; m.ApplyPorts.Execute(null); yield return ("9-network", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskRemove.Execute(null); yield return ("9-unpair", m);

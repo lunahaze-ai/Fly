@@ -15,7 +15,7 @@ internal interface IHost
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
     void OpenReceiveFolder(); void PickReceiveFolder();
-    void ConfigChanged(); void Restart(); void UpdateNow(); void ChangeGuard();
+    void ConfigChanged(); void Restart(); void UpdateNow(); void ChangeGuard(); void SkipAccess();
 }
 
 internal abstract class Observable : INotifyPropertyChanged
@@ -122,6 +122,7 @@ internal sealed class MainViewModel : Observable
         CodesDiffer = new Command(() => AnswerCode(false));
         AskRemove = new Command(() => ConfirmRemove = true);
         CloseDialog = new Command(Dismiss);
+        AllowAccess = new Command(() => { AskAccess = false; host.ChangeGuard(); });
         Remove = new Command(() => { ConfirmRemove = false; host.RemovePeer(); Page = 0; });
         ApplyPorts = new Command(SavePorts);
         Transfers.CollectionChanged += (_, _) => { Raise(nameof(Busy)); Raise(nameof(ShowSend)); };
@@ -154,6 +155,7 @@ internal sealed class MainViewModel : Observable
     public ICommand CodesDiffer { get; }
     public ICommand AskRemove { get; }
     public ICommand CloseDialog { get; }
+    public ICommand AllowAccess { get; }
     public ICommand Remove { get; }
     public ICommand ApplyPorts { get; }
 
@@ -208,7 +210,7 @@ internal sealed class MainViewModel : Observable
     public string? PairError { get => _pairError; set => Set(ref _pairError, value); }
     public bool Connecting { get => _connecting; set => Set(ref _connecting, value, also: nameof(CanPair)); }
     public bool CanPair => !_connecting;
-    public string? Code { get => _code; private set => Set(ref _code, value, also: [nameof(CodeText), nameof(CodeSpoken), nameof(Dialog), nameof(Stays)]); }
+    public string? Code { get => _code; private set => Set(ref _code, value, also: [nameof(CodeText), nameof(CodeSpoken), nameof(AskAccess), nameof(Dialog), nameof(Stays)]); }
     public string? CodeText => _code is null ? null : $"{_code[..3]} {_code[3..]}";
     public string CodeSpoken => _code is null ? "" : "Code " + string.Join(' ', _code.ToCharArray());
     /// <summary>The question is about the other computer's lock screen, not about pairing.</summary>
@@ -256,10 +258,17 @@ internal sealed class MainViewModel : Observable
 
     // ---- dialogs ----
 
-    public bool ConfirmRemove { get => _confirmRemove; private set => Set(ref _confirmRemove, value, also: nameof(Dialog)); }
-    public bool Dialog => Code is not null || ConfirmRemove;
+    public bool ConfirmRemove { get => _confirmRemove; private set => Set(ref _confirmRemove, value, also: [nameof(AskAccess), nameof(Dialog)]); }
+    public bool Dialog => Code is not null || ConfirmRemove || AskAccess;
+    /// <summary>Whether the other computer may also use this one's lock screen, UAC prompts and administrator windows.</summary>
+    public bool AskAccess { get => field && Code is null && !ConfirmRemove; set { if (field == value) return; field = value; Raise(); Raise(nameof(Dialog)); } }
     /// <summary>Esc: always the safe answer.</summary>
-    public void Dismiss() { ConfirmRemove = false; if (Code is not null) AnswerCode(false); }
+    public void Dismiss()
+    {
+        if (AskAccess) { AskAccess = false; _host.SkipAccess(); }
+        ConfirmRemove = false;
+        if (Code is not null) AnswerCode(false);
+    }
 
     // ---- settings: saved as soon as they change ----
 

@@ -113,7 +113,7 @@ Under Wayland, Ctrl+Alt+Backspace only brings the mouse back, and only on the ke
 
 The lock screen of a Linux computer can't be controlled from the other one: the mouse goes back when it is locked.
 
-**Windows lock screen, UAC prompts and administrator windows:** Windows keeps normal programs away from these. To control them on a Windows computer, open Settings there and choose **Set up** next to **Lock screen and UAC prompts**. Windows asks for permission, then both computers show a code to compare. This also works on the sign-in screen after a restart. It can't send Ctrl+Alt+Del.
+**Windows lock screen, UAC prompts and administrator windows:** Windows keeps normal programs away from these. To control them on a Windows computer, Fly there asks for your OK as soon as both computers share the mouse: choose **Allow**. If you chose **Not now**, you find it in Settings under **Mouse and keyboard**, next to **Lock screen and UAC**. Windows asks for permission, then both computers show a code to compare. This also works on the sign-in screen after a restart. It can't send Ctrl+Alt+Del.
 
 This installs a small service, a copy of Fly in `C:\Program Files\Fly Guard`. The service has a key of its own that only Windows and administrators can read, and accepts input only from the paired computer. Other programs on your computer can't use it to confirm a UAC prompt. But whoever controls the paired computer can, so set it up only if you trust that computer as much as this one. Updates of Fly don't change the service; Settings says when it needs one. While Fly is closed, the service rests until Fly or the computer starts again. **Remove** takes everything away again.
 
@@ -121,9 +121,9 @@ Without it:
 
 - The mouse goes back when the controlled computer is locked or shows a UAC prompt.
 - While an administrator window is in front on the controlled computer, such as Task Manager or an administrator's terminal, you can't click or type in it. Fly puts that window aside as soon as you move the mouse on, or brings the mouse back if Windows doesn't allow that.
-- Fly tells you when one of these happens.
+- Fly tells you when one of these happens. Once the controlled computer is unlocked again, Fly there offers to set up the service.
 
-While an administrator window is in front on the computer you sit at, the pointer stays there, because your typing would go to that window.
+While an administrator window is in front on the computer you sit at, Fly takes the focus from it when the mouse crosses, and gives it back when the mouse returns. If Windows doesn't allow that, the mouse stays, because your typing would go to that window, and Fly tells you.
 
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 
