@@ -12,13 +12,14 @@ internal enum InFront
 
 /// <summary>
 /// Decides whether a pointer that hit the edge really wants to go over, so that it doesn't leave by accident.
-/// Never in a corner, where close buttons and the desktop's own corners are. With a program in full screen, or if the user
-/// wants it so, only after a push: the hand keeps pushing for a moment, while one that only aims at something stops.
+/// With a program in full screen, or if the user wants it so, only after a push: the hand keeps pushing for a moment, while
+/// one that only aims at something stops. A shorter push is enough in the upper corners, where close buttons and GNOME's
+/// Activities are. No place ever stays shut, because someone who slides along the side of the screen ends up in a corner.
 /// </summary>
 internal sealed class EdgeGate(IInputSystem system, Func<Crossing>? how)
 {
     /// <summary>Milliseconds. A quick movement overshoots the edge for a shorter time than this.</summary>
-    public const int Push = 200;
+    public const int Push = 200, CornerPush = 120;
     private const int Pause = 150; // longer than this between two movements, and it is a new push
     private long _since, _last;
 
@@ -28,14 +29,15 @@ internal sealed class EdgeGate(IInputSystem system, Func<Crossing>? how)
     public bool Opens(int x, int y, int dx, int dy, Edge way, long now, bool slides = false, bool leaves = true)
     {
         var how1 = how?.Invoke() ?? Crossing.Edge;
-        if (how1 == Crossing.Shortcut || system.Screens.InCorner(x, y, way)) return false;
+        if (how1 == Crossing.Shortcut) return false;
         var front = system.Front(x, y);
         if (front == InFront.Game && leaves) return false;
-        if (how1 == Crossing.Edge && front == InFront.Windows) return true;
+        int push = how1 != Crossing.Edge || front != InFront.Windows ? Push : system.Screens.InBusyCorner(x, y, way, OperatingSystem.IsLinux()) ? CornerPush : 0;
+        if (push == 0) return true;
         if (slides || (way is Edge.Left or Edge.Right ? Math.Abs(dy) > Math.Abs(dx) : Math.Abs(dx) > Math.Abs(dy))) return false;
         if (now - _last > Pause) _since = now;
         _last = now;
-        if (now - _since < Push) return false;
+        if (now - _since < push) return false;
         _last = long.MinValue / 2;
         return true;
     }

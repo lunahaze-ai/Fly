@@ -226,28 +226,48 @@ public class InputTests
 
     // ---- not by accident ----
 
-    [Fact] public void CornersDontLeadAway()
+    [Fact] public void NoCornerStaysShut()
     {
         var pc = new Computer();
-        var s = new InputSource(pc, () => Edge.Right, () => true, _ => { }) { Rest = 0 };
-        foreach (int y in new[] { 0, 31, 768, 799 }) { pc.Position = (999, y); Assert.False(pc.Push(s, 5, 0)); Assert.Equal((999, y), pc.Position); }
-        pc.Position = (700, 500);
-        Assert.False(pc.Push(s, 400, 390)); // a throw into the corner, although it would leave above it
-        foreach (int y in new[] { 32, 767 }) { pc.Position = (999, y); Assert.True(pc.Push(s, 5, 0)); s.Return(); }
+        long now = 1_000_000;
+        var way = Edge.Top;
+        var s = new InputSource(pc, () => way, () => true, _ => { }) { Rest = 0, Clock = () => now };
+        int? Go(int x, int y, int dx, int dy)
+        {
+            now += 1000; pc.Position = (x, y);
+            for (int t = 0; t <= 1000; t += 10, now += 10)
+            {
+                var (px, py) = pc.Position;
+                if (s.Move(px, py, px + dx, py + dy)) { s.Return(); return t; }
+                var p = pc.Screens.Step(px, py, dx, dy, way);
+                pc.Position = (p.X, p.Y);
+            }
+            return null;
+        }
+        // Up along the left side of the screen, with the hand leaning against it.
+        int left = OperatingSystem.IsLinux() ? EdgeGate.CornerPush : 0, right = EdgeGate.CornerPush;
+        Assert.Equal(left + 10, Go(0, 9, 0, -9));
+        Assert.Equal(left + 10, Go(0, 9, -3, -9));
+        Assert.Equal(right + 10, Go(999, 9, 3, -9)); // where a window is closed
+        Assert.Equal(0, Go(500, 0, 0, -5));
+        way = Edge.Bottom;
+        foreach (int x in new[] { 0, 999 }) Assert.Equal(0, Go(x, 799, 0, 5));
+        way = Edge.Right;
+        Assert.Equal(right, Go(999, 0, 5, 0)); Assert.Equal(0, Go(999, 32, 5, 0)); Assert.Equal(0, Go(999, 799, 5, 0));
+        way = Edge.Left;
+        Assert.Equal(left, Go(0, 0, -5, 0)); Assert.Equal(0, Go(0, 799, -5, 0));
 
-        // Two screens on top of each other have no corner between them. At 200 percent corners are twice as large.
-        var m = new ScreenMap([new(0, 0, 1000, 800), new(0, 800, 1000, 1600, 200)]);
-        Assert.False(m.InCorner(999, 799, Edge.Right) || m.InCorner(999, 800, Edge.Right));
-        Assert.True(m.InCorner(999, 1600 - 64, Edge.Right));
-        Assert.False(m.InCorner(999, 1600 - 65, Edge.Right));
-        Assert.True(m.InCorner(20, 0, Edge.Top));
-        // What Wayland watches is the same.
-        Assert.Equal([(1000, 32, 1000, 799), (1000, 800, 1000, 1535)], m.Gates(Edge.Right));
-        Assert.Equal([(0, 32, 0, 799), (0, 800, 0, 1535)], m.Gates(Edge.Left));
-        Assert.Equal([(64, 1600, 935, 1600)], m.Gates(Edge.Bottom));
-        foreach (var way in Enum.GetValues<Edge>())
-            foreach (var g in m.Gates(way))
-                Assert.False(m.InCorner(Math.Min(g.X1, 999), Math.Min(g.Y1, 1599), way) || m.InCorner(Math.Min(g.X2, 999), Math.Min(g.Y2, 1599), way));
+        // A throw at the close button: the hand stops there.
+        way = Edge.Top; now += 1000; pc.Position = (999, 0);
+        for (int t = 0; t < 100; t += 10, now += 10) Assert.False(pc.Push(s, 20, -30));
+
+        // Two screens next to each other have no corner between them. At 200 percent corners are twice as large.
+        var m = new ScreenMap([new(0, 0, 1000, 800), new(1000, 0, 2000, 800, 200)]);
+        Assert.False(m.InBusyCorner(999, 0, Edge.Top, true) || m.InBusyCorner(1000, 0, Edge.Top, true));
+        Assert.True(m.InBusyCorner(2000 - 64, 0, Edge.Top, false));
+        Assert.False(m.InBusyCorner(2000 - 65, 0, Edge.Top, false));
+        Assert.True(m.InBusyCorner(0, 0, Edge.Top, true));
+        Assert.False(m.InBusyCorner(0, 0, Edge.Top, false));
     }
 
     [Fact] public void APushIsMeant()
@@ -292,8 +312,8 @@ public class InputTests
         now += 300; Assert.Equal(EdgeGate.Push, Push(1000)); Assert.False(t.Active);
         how = Crossing.Shortcut; Enter(); Assert.Null(Push(1000));
         how = Crossing.Edge; Enter(); Assert.Equal(0, Push(100));
-        Enter(0); Assert.Null(Push(300)); // came in at a corner
-        t.Play(new(InputKind.Move, 0, 40)); Assert.Equal(0, Push(100));
+        Enter(0); Assert.Equal(OperatingSystem.IsLinux() ? EdgeGate.CornerPush : 0, Push(300)); // came in at a corner
+        Enter(65535); Assert.Equal(0, Push(100));
         foreach (var f in new[] { InFront.FullScreen, InFront.Game }) { pc.Shows = f; Enter(); Assert.Equal(EdgeGate.Push, Push(1000)); } // never locked in
     }
 
@@ -675,6 +695,28 @@ public class InputTests
         await Until(() => t.B.Down.Count == 1, "key down on B again");
         t.La.Dispose();
         await Until(() => t.B.Down.IsEmpty && !t.Lb.Target.Active, "released when A quits", 1000);
+    }
+
+    /// <summary>While the mouse rests at home, the computers speak only every two seconds. That doesn't count as silence when it crosses.</summary>
+    [Fact] public async Task PatienceStartsWithTheVisit()
+    {
+        using var t = await new Two().Start();
+        using var frozen = new ManualResetEventSlim();
+        var early = new List<long>();
+        for (int i = 0; i < 3; i++)
+        {
+            await Until(() => t.La.Status.StartsWith("Ready"), "connected");
+            await Task.Delay(1400 + i * 200);
+            t.A.Position = (999, 400);
+            await Until(() => t.A.Push(t.La.Source, 1, 0), "crossed");
+            t.B.Moved = () => frozen.Wait(6000);
+            t.A.Push(t.La.Source, 5, 0);
+            var clock = Stopwatch.StartNew();
+            await Until(() => !t.La.Source.Away, "mouse back on A", 4000);
+            if (clock.ElapsedMilliseconds < 1700) early.Add(clock.ElapsedMilliseconds);
+            t.B.Moved = null; frozen.Set(); await Task.Delay(50); frozen.Reset();
+        }
+        Assert.Empty(early);
     }
 
     [Fact] public async Task SilentStrangersAreCutOff()

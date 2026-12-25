@@ -108,6 +108,7 @@ internal sealed class InputLink : IDisposable
         lock (_lock)
         {
             if (!_connected) return;
+            if (e.Kind == InputKind.Enter) Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp()); // the rest before it was no silence
             _outbox.Add(e);
             if (_outbox.Lane) _say.Set();
             if (_outbox.Waiting == 0 && Fast) return; // TCP needn't carry this movement

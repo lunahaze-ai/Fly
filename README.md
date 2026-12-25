@@ -48,7 +48,7 @@ Fly can move the mouse and keyboard to the other computer, as Deskflow does. It 
 
 The pointer doesn't leave by accident:
 
-- It never crosses in a corner of the screen, where close buttons are.
+- In the upper right corner of the screen, where close buttons are, keep pushing for a moment (an eighth of a second). On Linux also in the upper left one, where GNOME has its Activities. Everywhere else the pointer crosses at once.
 - While a program fills the screen, such as a video, keep pushing against the edge for a moment (a fifth of a second). A game that hides or confines the pointer keeps it on the computer you are using; the shortcut still works. On Linux this works with X11 only, and only the push: Wayland doesn't tell what is in front.
 - **Cross the edge** in Settings can ask for that push always, or leave crossing to the shortcut alone. It is about leaving the computer you set it on. Under Wayland the shortcut can't take the mouse over, so that choice is missing there. If a game scrolls at the edge of the screen, choose **Shortcut only**.
 

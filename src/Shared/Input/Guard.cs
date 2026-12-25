@@ -18,7 +18,7 @@ internal sealed record GuardPeer(Guid Me, string Name, Guid Peer, byte[] Key);
 internal static class Guard
 {
     /// <summary>Raised when the installed guard has to be replaced.</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>Where the controlling computer keeps the guard's key, next to the normal one.</summary>
     public static Guid KeyId(Guid device) => new(CryptoService.Hash("Fly guard v1"u8.ToArray(), device.ToByteArray()).AsSpan(0, 16));

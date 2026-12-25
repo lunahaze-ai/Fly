@@ -236,7 +236,7 @@ internal sealed class WaylandInput(string folder) : LinuxInput
             // Only the other permission tells the scale.
             for (int i = 0; i < zones.Count; i++) if (_screens.Screens.FirstOrDefault(s => s with { Scale = 100 } == zones[i]) is { Scale: > 0 } known) zones[i] = known;
             if (!_screens.Same(zones)) _screens = new ScreenMap(zones);
-            var lines = _screens.Gates(side).ToList();
+            var lines = _screens.Borders(side).ToList();
             uint set = z["zone_set"].GetUInt32();
             await Ask(bus, Capture, "SetPointerBarriers", "oa{sv}aa{sv}u", [], (ref MessageWriter w) => w.WriteObjectPath(session), (ref MessageWriter w) =>
             {

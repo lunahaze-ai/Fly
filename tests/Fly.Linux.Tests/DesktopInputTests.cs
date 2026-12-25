@@ -153,9 +153,14 @@ public class DesktopInputTests
         s.Return(); await Task.Delay(300);
         Full(false); await Until(() => i.Front(400, 300) == InFront.Windows, "a window again");
         i.MoveTo(799, 20); await Task.Delay(50);
-        Push(5); await Task.Delay(100); Assert.False(s.Away); // the corner
-        Push(0, 40); await Task.Delay(20); Push(5);
-        await Until(() => s.Away, "crossed at once");
+        Push(5); await Task.Delay(100); Assert.False(s.Away); // the corner, where windows are closed
+        await Task.Delay(200);
+        clock.Restart();
+        while (!s.Away && clock.ElapsedMilliseconds < 2000) { Push(5); await Task.Delay(8); }
+        Assert.InRange(clock.ElapsedMilliseconds, 100, 400);
+        s.Return(); await Task.Delay(100);
+        i.MoveTo(799, 595); await Task.Delay(50); Push(5);
+        await Until(() => s.Away, "crossed at once in the lower corner");
         s.Return(); await Task.Delay(100);
         XDestroyWindow(d, w); X.XFlush(d); await Task.Delay(50); // the root still names it
         Assert.Equal(InFront.Windows, i.Front(400, 300));
@@ -340,13 +345,16 @@ public class DesktopInputTests
         Assert.InRange(sent.Count(e => e is { A: 0x1F, B: 1 }), 6, 25); // held keys repeat
         source!.Return(16384); // back over the edge, further up
         await At(1279, 200, 0, "back here");
-        // Not in a corner, and with the other setting only after a push.
+        // In the upper corner after a short push, and with the other setting only after a longer one.
         await hand.Push(-100, -190); await Task.Delay(700);
-        for (int i = 0; i < 40; i++) { await hand.Push(5, 0); await Task.Delay(8); }
-        await At(1279, 10, 0, "stays in the corner");
-        Assert.False(source.Away);
+        var corner = Stopwatch.StartNew();
+        while (!source.Away && corner.ElapsedMilliseconds < 3000) { await hand.Push(5, 0); await Task.Delay(8); }
+        Assert.InRange(corner.ElapsedMilliseconds, 100, 800);
+        await Task.Delay(100);
+        source.Return(16384);
+        await At(1279, 200, 0, "back after the corner");
         how = Crossing.Push;
-        await hand.Push(-20, 390); await Task.Delay(500);
+        await hand.Push(-20, 200); await Task.Delay(500);
         for (int i = 0; i < 10; i++) { await hand.Push(5, 0); await Task.Delay(8); }
         Assert.False(source.Away); // overshot
         await Task.Delay(400);
