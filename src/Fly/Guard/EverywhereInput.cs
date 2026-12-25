@@ -48,13 +48,18 @@ internal sealed unsafe class EverywhereInput : IInputSystem
         return done.Task.GetAwaiter().GetResult();
     }
 
-    /// <summary>While Windows changes from one desktop to the other, nothing works for a moment.</summary>
+    private bool _gaveUp; // it waited once in vain, so what follows doesn't wait again. Only on the thread for made-up input
+
+    /// <summary>
+    /// While Windows changes from one desktop to the other, as after the password, nothing works for a moment. A slow computer needs
+    /// longer. The other computer waits <see cref="InputLink.Patience"/> for an answer, so this has to be shorter.
+    /// </summary>
     private bool Do(Func<bool> f) => Run(() =>
     {
         for (int i = 0; ; i++)
         {
-            if (Attach() is not null && f()) return true;
-            if (i == 10) return false;
+            if (Attach() is not null && f()) { _gaveUp = false; return true; }
+            if (_gaveUp || i == 60) { _gaveUp = true; return false; }
             Thread.Sleep(20);
         }
     });

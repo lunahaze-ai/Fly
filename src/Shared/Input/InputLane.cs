@@ -259,7 +259,7 @@ internal sealed class InputIn(InputTarget target)
     private byte[]? Play(InputEvent e) => target.Play(e) is { } end ? Back(end.Visit, end.Along, end.Along < 0 ? null : target.Used) : null;
 
     /// <summary>The visit that someone ended on this computer.</summary>
-    public byte[]? Ended() { lock (_lock) return target.TakeEnded() is { } visit ? Back(visit, -1, null) : null; }
+    public byte[]? Ended() { lock (_lock) return target.TakeEnded() is { } end ? Back(end.Visit, end.Along, null) : null; }
 
     private byte[] Back(int visit, int along, (int X, int Y)? used)
     {

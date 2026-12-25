@@ -106,8 +106,8 @@ public class GuardTests
         Assert.True(w.La.Source.Away); // not interrupted
         w.A.Push(w.La.Source, -5, 0);
         await Until(() => !w.La.Source.Away && !w.A.Hidden, "back");
-        for (int i = 0; i < 3 && !w.La.UsesGuard; i++) { w.Guarded(key!); await Task.Delay(1500); } // it tries again by itself, but later
-        Assert.True(w.La.UsesGuard);
+        await Until(() => w.La.UsesGuard, "takes over at once", 1000);
+        await Until(() => w.La.Source.CanLeave, "may go again");
         await w.Cross();
         Assert.False(lb.Target.Active);
     }

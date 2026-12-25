@@ -307,8 +307,36 @@ internal sealed unsafe class WindowsInput : IInputSystem
     public bool MoveTo(int x, int y)
     {
         KeepAwake();
+        var before = Position;
         var (nx, ny) = Absolute(x, y, Screens.Bounds);
-        return Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 });
+        if (!Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 })) return false;
+        if (before == (x, y) || Position != before) return _stuck.Moved();
+        // In front of an administrator's window Windows says yes and does nothing. This way it may still move.
+        SetCursorPos(x, y);
+        return Position != before || Clipped(x, y) ? _stuck.Moved() : _stuck.Still(Environment.TickCount64);
+    }
+
+    private readonly Stuck _stuck = new();
+
+    /// <summary>A program, such as a game, holds the pointer in a part of the screen that this place is not in.</summary>
+    private static bool Clipped(int x, int y) => GetClipCursor(out var r) && (x < r.Left || y < r.Top || x >= r.Right || y >= r.Bottom);
+
+    /// <summary>
+    /// Notices a pointer that doesn't move whatever Windows says, so that the mouse goes home and doesn't seem dead.
+    /// Not at the first time: a program may just have put the pointer back.
+    /// </summary>
+    internal sealed class Stuck
+    {
+        private const int Times = 10, After = 400;
+        private int _times;
+        private long _since;
+        public bool Moved() { _times = 0; return true; }
+        /// <returns>False: give up.</returns>
+        public bool Still(long now)
+        {
+            if (_times++ == 0) _since = now;
+            return _times < Times || now - _since < After;
+        }
     }
 
     /// <summary>Windows wants 0 to 65535 across all screens and rounds down. This rounds up, which gives back the exact pixel.</summary>

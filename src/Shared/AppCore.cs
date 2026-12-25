@@ -99,7 +99,11 @@ internal sealed class AppCore : IHost, IDisposable
         _node.ContentReceived += (c, stamp) => Post(() => _clip.OnContent(c, stamp));
         _side = SharedSide;
         _node.SideTold += s => Post(() => OnSide(s));
-        if (_shell.Input is { } input) _input = new InputLink(_node, input, Config);
+        if (_shell.Input is { } input)
+        {
+            _input = new InputLink(_node, input, Config);
+            _input.Noticed += n => Post(() => Explain(n));
+        }
         if (AppUpdate.Create(profile, testFeed) is { } updater)
             _update = new AppUpdate(updater, Model, () => _active.Count > 0 || _sends.Count > 0 || Model.Code is not null || Model.Connecting || _clip.Pending is not null || _input?.InUse == true,
                 () => _shell.PanelVisible || _clip.LosesCopyOnExit, StartAgain, testFeed is not null, _shell.Idle);
@@ -133,6 +137,18 @@ internal sealed class AppCore : IHost, IDisposable
         Refresh();
         _ = Task.Run(() => ReceiveBatch.CleanStale(Config.ReceiveFolder, TimeSpan.FromDays(7)));
         if (!background) Post(OpenPanel);
+    }
+
+    /// <summary>Without a word it would look as if the connection were broken.</summary>
+    private void Explain(InputNotice n)
+    {
+        var (title, text) = n switch
+        {
+            InputNotice.AdministratorHere => ("The mouse can't cross now", "An administrator window is in front. Click another window first."),
+            InputNotice.CantType => ($"{PeerName} can't click or type here now", "An administrator window is in front. Click another window with this computer's own mouse. To allow it, click here and set up Lock screen and UAC."),
+            _ => ($"{PeerName} is locked or asks for permission", $"The mouse came back. To use it there, set up Lock screen and UAC in Fly's settings on {PeerName}."),
+        };
+        _shell.Notify(title, text, () => { OpenPanel(); Model.Page = 2; });
     }
 
     private void ShowProblem() => Model.Problem = _node.ListenProblem ?? _node.Discovery.Problem;

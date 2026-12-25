@@ -203,6 +203,54 @@ public class InputTests
         Assert.Equal(2, pc.Down.Count);
     }
 
+    /// <summary>The user clicks an administrator's terminal in B's taskbar: from then on Windows ignores Fly's clicks and keys, without an error.</summary>
+    [Fact] public void ThePointerStaysAliveInFrontOfAnAdministratorsWindow()
+    {
+        var pc = new Computer();
+        var t = new InputTarget(pc, () => false);
+        int dropped = 0;
+        t.Dropped += () => dropped++;
+        Assert.Null(t.Play(new(InputKind.Enter, 32768, (int)Edge.Right + 4)));
+        t.Play(new(InputKind.Button, 1, 1));
+        (pc.SeesKeys, pc.Ignore) = (false, true); // the press opened the window
+        Assert.Null(t.Play(new(InputKind.Button, 1, 0)));
+        Assert.Equal(0, dropped);
+        Assert.Null(t.Play(new(InputKind.Move, 100, 0)));
+        Assert.Equal(100, pc.Position.X);
+        int log = pc.Log.Count;
+        foreach (var e in new InputEvent[] { new(InputKind.Key, A, 1), new(InputKind.Key, A, 0), new(InputKind.Button, 1, 1), new(InputKind.Button, 1, 0), new(InputKind.Wheel, 120, 0) }) Assert.Null(t.Play(e));
+        Assert.Equal(3, dropped);
+        Assert.DoesNotContain(pc.Log.Skip(log), l => l != "button 1 False"); // only the release from before is tried again
+        Assert.Equal(1, t.Play(new(InputKind.Move, -200, 0))!.Value.Visit); // and the way home is open
+        (pc.SeesKeys, pc.Ignore) = (true, false);
+        Assert.True(SpinWait.SpinUntil(() => pc.Down.IsEmpty && t.Owed == 0, 2000));
+    }
+
+    [Fact] public async Task TheUserHearsWhyTheMouseStops()
+    {
+        using var t = await new Two().Start();
+        var told = new ConcurrentQueue<string>();
+        t.La.Noticed += n => told.Enqueue($"A {n}");
+        t.Lb.Noticed += n => told.Enqueue($"B {n}");
+        await t.Cross();
+        t.B.OnDesktop = false; t.B.Interrupt(); // the password screen, or UAC
+        await Until(() => !t.La.Source.Away && !t.A.Hidden, "back on A");
+        await Until(() => told.Count == 1, "A says why");
+        t.B.OnDesktop = true;
+        await Task.Delay(1050);
+        await t.Cross();
+        t.B.SeesKeys = false;
+        t.La.Source.Key(A, true, 0); t.La.Source.Key(A, false, 1); t.La.Source.Key(A, true, 2);
+        await Until(() => told.Count == 2, "B says why");
+        Assert.True(t.La.Source.Away);
+        t.La.Interrupt();
+        await Task.Delay(1050);
+        t.A.SeesKeys = false; t.A.Position = (999, 400);
+        for (int i = 0; i < 5; i++) Assert.False(t.A.Push(t.La.Source, 5, 0));
+        await Task.Delay(100);
+        Assert.Equal(["A PeerLocked", "B CantType", "A AdministratorHere"], told); // each once
+    }
+
     [Fact] public void StaysWhereTheKeysCanBeSeen()
     {
         var pc = new Computer { SeesKeys = false, Position = (999, 100) };

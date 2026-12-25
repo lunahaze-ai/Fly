@@ -12,7 +12,11 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     private readonly HashSet<int> _keys = [], _buttons = [];
     private Edge _back;
     private int _visit;
-    private int? _ended;
+    private (int Visit, int Along)? _ended;
+    /// <summary>In place of the place along the edge: this computer refused, and it did so because of its lock screen or a UAC prompt. Older versions only see that it is negative.</summary>
+    public const int Refused = -1, Locked = -2;
+    /// <summary>A click or key was dropped, because the system would have kept it from the window in front. Comes on the thread that plays.</summary>
+    public event Action? Dropped;
     private Arrival _arrival;
     private double _restX, _restY;
     private int _movedX, _movedY; // as the other computer counts
@@ -25,7 +29,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     public bool Active { get; private set; }
     public IInputSystem System => system;
 
-    /// <returns>When the pointer went back: the visit that ended and the place along the edge, or -1 when this computer refused.</returns>
+    /// <returns>When the pointer went back: the visit that ended and the place along the edge, or <see cref="Refused"/> or <see cref="Locked"/>.</returns>
     public (int Visit, int Along)? Play(InputEvent e)
     {
         lock (_lock)
@@ -35,7 +39,8 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 Release();
                 _ended = null;
                 (_back, _visit) = (ScreenMap.Opposite((Edge)(e.B & 3)), e.B >> 2);
-                if (busy() || !system.OnDesktop) return (_visit, -1);
+                if (busy()) return (_visit, Refused);
+                if (!system.OnDesktop) return (_visit, Locked);
                 Active = true;
                 _arrival = Arrival.Read(_visit);
                 (_restX, _restY, _movedX, _movedY, Used) = (0, 0, 0, 0, null);
@@ -51,6 +56,8 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
                 return null;
             }
             if (!Active) return null; // still on its way when the visit ended
+            // The system would say yes and do nothing. The pointer still moves, so the visit goes on. Releases are made up for later.
+            if ((e.Kind == InputKind.Wheel || e.Kind is InputKind.Button or InputKind.Key && e.B == 1) && !system.SeesKeys) { Dropped?.Invoke(); return null; }
             switch (e.Kind)
             {
                 case InputKind.Leave: Release(); return null;
@@ -91,8 +98,10 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     {
         if (ok) return null;
         Release();
-        return (_visit, -1);
+        return (_visit, Why);
     }
+
+    private int Why => system.OnDesktop ? Refused : Locked;
 
     /// <summary>Ends the visit and lets go of all keys and buttons.</summary>
     public void Release()
@@ -115,13 +124,13 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
         {
             if (!Active) return false;
             Release();
-            _ended = _visit;
+            _ended = (_visit, Why);
             return true;
         }
     }
 
     /// <summary>The visit that ended here, once.</summary>
-    public int? TakeEnded() { lock (_lock) { var v = _ended; _ended = null; return v; } }
+    public (int Visit, int Along)? TakeEnded() { lock (_lock) { var v = _ended; _ended = null; return v; } }
 
     /// <summary>
     /// Releases a key or button (negative). During a UAC prompt, on the lock screen and in front of an administrator's window

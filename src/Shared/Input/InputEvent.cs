@@ -75,6 +75,17 @@ internal static class KeyCode
     public static bool IsModifier(int code) => Vk(code) is 0x10 or 0x11 or >= 0xA0 and <= 0xA3 || OpensMenu(code);
 }
 
+/// <summary>Why the mouse or keyboard doesn't do what the user expects.</summary>
+internal enum InputNotice
+{
+    /// <summary>The mouse can't leave this computer, because an administrator's window is in front.</summary>
+    AdministratorHere,
+    /// <summary>The other computer's mouse is here, but Windows lets it neither click nor type.</summary>
+    CantType,
+    /// <summary>The mouse came back, because the other computer is locked or shows a UAC prompt.</summary>
+    PeerLocked,
+}
+
 /// <summary>What the system has to offer for sharing the mouse and keyboard.</summary>
 internal interface IInputSystem : IDisposable
 {
@@ -89,7 +100,10 @@ internal interface IInputSystem : IDisposable
     bool IsDown(int codeOrButton);
     /// <summary>False while the lock screen or an administrator prompt (UAC) is up.</summary>
     bool OnDesktop { get; }
-    /// <summary>False while a window is in front whose keys the system hides from this program: they would be typed on the wrong computer.</summary>
+    /// <summary>
+    /// False while a window is in front that belongs to an administrator's program. The system hides its keys from this program, so they
+    /// would be typed on the wrong computer, and made-up keys and clicks do nothing there, without any error.
+    /// </summary>
     bool SeesKeys { get; }
     /// <summary>The system took the mouse and keyboard away, for example for the lock screen. Releases may have been missed.</summary>
     event Action? Interrupted;

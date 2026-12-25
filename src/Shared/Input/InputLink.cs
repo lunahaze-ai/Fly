@@ -52,11 +52,22 @@ internal sealed class InputLink : IDisposable
     public string? Trouble => !_config.ShareInput ? null : _system.Problem ?? (_connected || !_node.Online || Status.Length == 0 ? null : Status);
     public bool InUse => Source.Away || Target.Active;
 
+    /// <summary>Something that the user can't see keeps the mouse or keyboard from working. Each is told now and then, not every time.</summary>
+    public event Action<InputNotice>? Noticed;
+    private readonly long[] _told = new long[3]; // when it may be told again
+    private void Tell(InputNotice what)
+    {
+        long now = Environment.TickCount64, next = Interlocked.Read(ref _told[(int)what]);
+        if (now >= next && Interlocked.CompareExchange(ref _told[(int)what], now + 600_000, next) == next) Noticed?.Invoke(what);
+    }
+
     public InputLink(TransferNode node, IInputSystem system, AppConfig config)
     {
         (_node, _system, _config, _steady) = (node, system, config, new(system));
         Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere, How);
         Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds, How);
+        Source.Held += () => Tell(InputNotice.AdministratorHere);
+        Target.Dropped += () => Tell(InputNotice.CantType);
         system.Interrupted += Interrupt;
         AppDomain.CurrentDomain.UnhandledException += OnCrash;
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
@@ -180,7 +191,7 @@ internal sealed class InputLink : IDisposable
             using var lane = OpenLane(ch);
             ShowStatus();
             var listen = ListenAsync(ch, lane, cts.Token);
-            try { await SpeakAsync(ch, lane, listen, cts.Token); }
+            try { await SpeakAsync(ch, guard, lane, listen, cts.Token); }
             finally { cts.Cancel(); _say.Set(); try { await listen; } catch (Exception) { } }
         }
         finally { _laneWorks = false; lock (_lock) _session = null; }
@@ -252,11 +263,11 @@ internal sealed class InputLink : IDisposable
         (_peak, _peakUntil) = (0, Environment.TickCount64 + 100);
     }
 
-    private async Task SpeakAsync(SecureChannel ch, InputLane? lane, Task listen, CancellationToken ct)
+    private async Task SpeakAsync(SecureChannel ch, SecureChannel? guard, InputLane? lane, Task listen, CancellationToken ct)
     {
         var buffer = new byte[InputEvent.Size * InputEvent.MaxBatch];
         var stamp = new byte[11];
-        long pinged = 0, looked = Stopwatch.GetTimestamp();
+        long pinged = 0, kept = 0, looked = Stopwatch.GetTimestamp();
         while (true)
         {
             if (pinged != 0) await _some.WaitAsync(Source.Away ? AwayPing : IdlePing, ct);
@@ -270,6 +281,17 @@ internal sealed class InputLink : IDisposable
                 if (_outbox.Waiting > 0) WakeTcp();
             }
             if (n > 0) await ch.SendAsync(Msg.Data, buffer.AsMemory(0, n), ct);
+            UseWaitingGuard();
+            if (guard is null && Volatile.Read(ref _guard) is { } waiting && Stopwatch.GetElapsedTime(kept) > IdlePing)
+            {
+                kept = Stopwatch.GetTimestamp(); // it would give up without a sign of life
+                try { await waiting.Channel.SendAsync(Msg.Ping, stamp.AsMemory(0, 8), _stop.Token); } // never cut off halfway by the end of this session
+                catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException)
+                {
+                    lock (_lock) if (_guard == waiting) _guard = null; // it comes again by itself
+                    waiting.Done.TrySetResult();
+                }
+            }
             if (Stopwatch.GetElapsedTime(pinged) >= (Source.Away ? AwayPing : IdlePing) * 0.9)
             {
                 pinged = Stopwatch.GetTimestamp();
@@ -317,8 +339,14 @@ internal sealed class InputLink : IDisposable
         int along = BinaryPrimitives.ReadInt32BigEndian(p[4..]);
         bool crossed = along is >= 0 and <= 65535;
         (int, int)? used = crossed && p.Length == InputServer.BackSize ? (BinaryPrimitives.ReadInt32BigEndian(p[8..]), BinaryPrimitives.ReadInt32BigEndian(p[12..])) : null;
-        Source.Return(crossed ? along : null, BinaryPrimitives.ReadInt32BigEndian(p), used);
+        int visit = BinaryPrimitives.ReadInt32BigEndian(p);
+        if (along == InputTarget.Locked && Source.Away && visit == Source.Visit && Volatile.Read(ref _guard) is null) Tell(InputNotice.PeerLocked);
+        Source.Return(crossed ? along : null, visit, used);
+        UseWaitingGuard();
     }
+
+    /// <summary>A guard that connected during a visit takes over as soon as that is over.</summary>
+    private void UseWaitingGuard() { lock (_lock) if (_guard is not null && !_guarded && !Source.Away) _session?.Cancel(); }
 
     /// <summary>Round trips during visits, in milliseconds.</summary>
     public (double Typical, double Slow, double Worst, int Count) Delay()

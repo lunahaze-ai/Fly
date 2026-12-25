@@ -31,6 +31,8 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
     public bool HoldsRemoteKeys { get { lock (_lock) return _remoteKeys.Count > 0; } }
     /// <summary>The pointer couldn't leave, because of the window in front.</summary>
     public bool Blocked { get; private set; }
+    /// <summary>It wanted to leave and couldn't, see <see cref="Blocked"/>. Called in the hook, so it must not wait.</summary>
+    public event Action? Held;
 
     /// <summary>The mouse and keyboard work on the other computer now.</summary>
     public bool Away { get; private set; }
@@ -57,6 +59,7 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             if (step.Crossed is not { } along || !ready() || Environment.TickCount64 < _restUntil) return false;
             if (!_gate.Opens(step.X, step.Y, tx - x, ty - y, way, Clock(), slides)) return false;
             Blocked = !system.SeesKeys;
+            if (Blocked) Held?.Invoke();
             if (Blocked || !system.OnDesktop) return false;
             Enter(x, y, way, along, false);
             foreach (int k in _localKeys) if (KeyCode.IsModifier(k)) send(new(InputKind.Key, k, 1));

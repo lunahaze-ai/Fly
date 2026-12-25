@@ -77,7 +77,13 @@ The lock screen of a Linux computer can't be controlled from the other one: the 
 
 This installs a small service, a copy of Fly in `C:\Program Files\Fly Guard`. The service has a key of its own that only Windows and administrators can read, and accepts input only from the paired computer. Other programs on your computer can't use it to confirm a UAC prompt. But whoever controls the paired computer can, so set it up only if you trust that computer as much as this one. Updates of Fly don't change the service; Settings says when it needs one. While Fly is closed, the service rests until Fly or the computer starts again. **Remove** takes everything away again.
 
-Without it, the mouse goes back when the controlled computer is locked or shows a UAC prompt. While an administrator window is in front on the computer you are using, the pointer stays there, because your typing would go to that window.
+Without it:
+
+- The mouse goes back when the controlled computer is locked or shows a UAC prompt.
+- While an administrator window is in front on the controlled computer, such as Task Manager or an administrator's terminal, you can move the pointer there and bring it back, but not click or type.
+- Fly tells you when one of these happens.
+
+While an administrator window is in front on the computer you sit at, the pointer stays there, because your typing would go to that window.
 
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 

@@ -51,7 +51,12 @@ internal sealed class Pair : IDisposable
 
     public IPEndPoint AddressB => new(IPAddress.Loopback, B.Me.Port);
 
-    public async Task<Pair> Connect() { await A.PairAsync(AddressB, default); return this; }
+    public async Task<Pair> Connect()
+    {
+        await A.PairAsync(AddressB, default);
+        for (int i = 0; B.Peer is null && i < 500; i++) await Task.Delay(10); // B notes it a moment later
+        return this;
+    }
 
     public string File(string name, int size, int seed = 1)
     {

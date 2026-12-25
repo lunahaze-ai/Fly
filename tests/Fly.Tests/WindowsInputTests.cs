@@ -14,6 +14,16 @@ public class WindowsInputTests
                 }
     }
 
+    [Fact] public void NoticesADeadPointer()
+    {
+        var s = new WindowsInput.Stuck();
+        for (int i = 0; i < 50; i++) Assert.True(s.Still(1000 + i)); // many movements in a moment: a program may be holding it
+        Assert.False(s.Still(1500));
+        s.Moved();
+        for (int i = 0; i < 9; i++) Assert.True(s.Still(5000 + i * 100));
+        Assert.False(s.Still(6000));
+    }
+
     /// <summary>For a moment the hooks are real, but they let everything pass.</summary>
     [Fact] public void HooksComeAndGo()
     {
