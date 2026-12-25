@@ -721,6 +721,7 @@ public class InputTests
         // A stops answering in the middle of a visit, as when its Wi-Fi drops: B lets go of the keys by itself.
         using (var ch = await t.P.A.OpenInputAsync(default))
         {
+            await Until(() => !t.La.Source.CanLeave, "A notices that B closed its connection", 250);
             var b = new byte[InputEvent.Size * 2];
             new InputEvent(InputKind.Enter, 100, (int)Edge.Right + 4).Write(b);
             new InputEvent(InputKind.Key, Shift, 1).Write(b.AsSpan(InputEvent.Size));

@@ -191,8 +191,16 @@ internal sealed class InputLink : IDisposable
             using var lane = OpenLane(ch);
             ShowStatus();
             var listen = ListenAsync(ch, lane, cts.Token);
+            _ = listen.ContinueWith(_ => WakeTcp(), TaskScheduler.Default); // closed: hear of it now and not with the next ping, or the mouse crosses into nothing
             try { await SpeakAsync(ch, guard, lane, listen, cts.Token); }
-            finally { cts.Cancel(); _say.Set(); try { await listen; } catch (Exception) { } }
+            finally
+            {
+                cts.Cancel();
+                lock (_lock) { _connected = false; _outbox.Clear(); }
+                Source.Return(); // first of all: closing the lane takes up to half a second
+                _say.Set();
+                try { await listen; } catch (Exception) { }
+            }
         }
         finally { _laneWorks = false; lock (_lock) _session = null; }
     }
