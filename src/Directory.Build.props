@@ -1,4 +1,4 @@
 <Project>
   <!-- One version number for Windows and Linux. -->
-  <PropertyGroup><Version>0.8.3</Version></PropertyGroup>
+  <PropertyGroup><Version>0.8.4</Version></PropertyGroup>
 </Project>
