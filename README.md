@@ -1,8 +1,48 @@
+<div align="center">
+
+<img src="src/Fly.Linux/Assets/fly.png" alt="Fly icon" width="96">
+
 # Fly
 
-Copy files, text or a picture on one computer (Ctrl+C), paste on the other (Ctrl+V), over the local network. Works between Windows and Windows, Windows and Linux, and Linux and Linux. It can also share one mouse and keyboard between them (a trial).
+**Copy on one PC, paste on the other. No cloud, no login, no setup.**
 
-## Set up
+<!-- HERO: record a short GIF (Ctrl+C on one screen, Ctrl+V on the other), save it as docs/hero.gif,
+     then replace the line below with:
+     <img src="docs/hero.gif" alt="Copying a file on one PC and pasting it on the other" width="800"> -->
+<sub>🎬 Demo GIF coming soon</sub>
+
+![Platform: Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/lunahaze-ai/Fly?style=flat&logo=github)](https://github.com/lunahaze-ai/Fly/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/lunahaze-ai/Fly?include_prereleases&label=release)](https://github.com/lunahaze-ai/Fly/releases)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
+
+</div>
+
+## Features
+
+- 📋 **Unified clipboard:** Ctrl+C here, Ctrl+V there. Text, HTML and pictures.
+- 📁 **File transfer:** copy and paste files. Interrupted transfers continue where they stopped.
+- 🖱️ **One mouse and keyboard (trial):** push the pointer over the screen edge to the other computer.
+- 🔒 **Encrypted:** AES-256-GCM with fresh keys for every connection.
+- 🔄 **Auto-updates:** new versions install when you're not using Fly. You can turn this off.
+
+Windows ↔ Windows, Windows ↔ Linux, Linux ↔ Linux.
+
+## Install
+
+1. **Download** `Fly.exe` (Windows) or `Fly-linux-x64` (Linux) from [Releases](https://github.com/lunahaze-ai/Fly/releases), on both computers.
+2. **Run** it on both. On Linux: `chmod +x Fly-linux-x64 && ./Fly-linux-x64`
+3. **Pair:** choose **Pair** on one, check that both show the same code, and choose **Yes, pair** on both.
+
+## How it works
+
+Fly's two copies find each other on your local network and connect directly, with no server in between. Pairing is an ECDH key exchange, and the six-digit code you compare proves that nobody is in the middle. After that, every connection gets fresh AES-256-GCM keys, and each file is checked with SHA-256 before it appears. What you copy never touches a cloud. The only thing that goes online is the update check on GitHub, which you can turn off.
+
+## Documentation
+
+<details>
+<summary><b>🚀 Setup, step by step</b></summary>
 
 1. Put Fly on both computers, in a folder where it can stay, and start it on both. A small panel opens near the tray.
    - **Windows:** `Fly.exe`
@@ -13,7 +53,10 @@ Copy files, text or a picture on one computer (Ctrl+C), paste on the other (Ctrl
 
 If you used version 0.1 (then called FlickFile), quit it first. Fly takes over its settings and pairing, and it can still connect to a computer that runs the old version.
 
-## Use
+</details>
+
+<details>
+<summary><b>📋 Everyday use</b></summary>
 
 - **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Files you cut (Ctrl+X) are never sent.
 - **Text and pictures:** text, HTML and pictures up to 15 MB are sent as soon as you copy them. Both computers need version 0.5 or later. Copy while the other computer is in reach; an earlier copy isn't sent later. To stop sharing, turn off **Share the clipboard**.
@@ -32,13 +75,10 @@ Fly stays quiet: small copies arrive without any message, and notifications make
 | Ctrl+, | Settings |
 | Esc | Go back or close the panel |
 
-## How it works with Deskflow
+</details>
 
-Fly shares the whole clipboard, so Deskflow no longer has to. You can turn off clipboard sharing in Deskflow's server settings. Leaving it on works too:
-
-Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts them back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
-
-## Mouse and keyboard (trial)
+<details>
+<summary><b>🖱️ Mouse and keyboard (trial)</b></summary>
 
 Fly can move the mouse and keyboard to the other computer, as Deskflow does. It is off until you turn it on.
 
@@ -87,7 +127,19 @@ While an administrator window is in front on the computer you sit at, the pointe
 
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 
-## Linux
+</details>
+
+<details>
+<summary><b>🤝 Using Fly with Deskflow</b></summary>
+
+Fly shares the whole clipboard, so Deskflow no longer has to. You can turn off clipboard sharing in Deskflow's server settings. Leaving it on works too:
+
+Deskflow 1.26 shares only text, images and HTML. It empties the clipboard on the other computer when files are copied, and again on each screen switch. Fly recognizes that and puts them back. See `src/Shared/Clipboard/ClipboardPolicy.cs`. On Linux, Fly puts them back only while the pointer is on that computer; `src/Fly.Linux/X11Clipboard.cs` explains why.
+
+</details>
+
+<details>
+<summary><b>🐧 Linux notes</b></summary>
 
 - Needs a 64-bit PC and a desktop with X11 or XWayland, such as Ubuntu (GNOME), KDE Plasma, Cinnamon or Xfce.
 - The tray icon needs a tray. Ubuntu has one; plain GNOME needs the "AppIndicator" extension. Without a tray, start Fly again to open its panel.
@@ -95,7 +147,10 @@ If Fly itself is ended by force on the computer you are controlling, a key you h
 - Names that Windows can't store are changed there: `12:30.txt` becomes `12_30.txt`. Links are sent as the files they point to; links to folders are left out.
 - With `firewalld`, open the ports yourself if the other computer can't connect: `sudo firewall-cmd --permanent --add-port=52526/tcp --add-port=52525/udp && sudo firewall-cmd --reload`.
 
-## Security
+</details>
+
+<details>
+<summary><b>🔒 Security</b></summary>
 
 - An unpaired computer accepts pairing requests only while its panel is open, and a paired one accepts none.
 - Pairing uses an ECDH key exchange with a commitment; the six digits prove that nobody is in between.
@@ -106,7 +161,10 @@ If Fly itself is ended by force on the computer you are controlling, a key you h
 - The update check sends GitHub nothing but the Fly version. Nothing else leaves your network.
 - Computer names, IP addresses and the fact that Fly is running are visible on the local network.
 
-## Build and test
+</details>
+
+<details>
+<summary><b>🛠️ Build and test</b></summary>
 
 Needs the .NET 10 SDK.
 
@@ -134,3 +192,19 @@ tests/linux-peer.sh publish/linux/Fly    # Windows with Linux
 To release: raise `Version` in `src/Directory.Build.props`, publish both, and create a GitHub release with the tag `vX.Y.Z` and the files `Fly.exe` and `Fly-linux-x64` (the published `Fly`, renamed). Every copy with updates on installs it, pre-releases included; drafts are ignored.
 
 `Fly.exe --profile NAME` runs a separate copy with its own settings, for testing on one computer.
+
+</details>
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [Open an issue](https://github.com/lunahaze-ai/Fly/issues) first for anything big. To build Fly and run the tests, see **Build and test** above.
+
+<!-- TODO: add a CONTRIBUTING.md and link it here -->
+
+---
+
+<div align="center">
+
+**Star this repo if you find it useful ⭐**
+
+</div>
