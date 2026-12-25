@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -18,7 +18,7 @@ internal sealed record GuardPeer(Guid Me, string Name, Guid Peer, byte[] Key);
 internal static class Guard
 {
     /// <summary>Raised when the installed guard has to be replaced.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>Where the controlling computer keeps the guard's key, next to the normal one.</summary>
     public static Guid KeyId(Guid device) => new(CryptoService.Hash("Fly guard v1"u8.ToArray(), device.ToByteArray()).AsSpan(0, 16));
@@ -110,34 +110,96 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
 /// <summary>The side of an input connection that plays the events.</summary>
 internal static class InputServer
 {
+    public const int BackSize = 16;
+    /// <summary>Marks a ping that offers an <see cref="InputLane"/>, and the answer that takes it. The port follows. Older versions only repeat the ping.</summary>
+    public const byte Offer = (byte)'F', Taken = (byte)'G';
+    /// <summary>Movements are confirmed this often at most, in milliseconds: the air is shared with everything else.</summary>
+    private const int Answer = 8;
+
     /// <param name="cts">Its cancellation has to close the connection. Its time limit is set here. The caller releases the target afterwards.</param>
     public static async Task RunAsync(SecureChannel ch, Func<InputTarget?> allowed, InputTarget target, CancellationTokenSource cts)
     {
-        var back = new byte[16];
         target.Release();
-        while (true)
+        var input = new InputIn(target);
+        using var one = new SemaphoreSlim(1); // the fast lane has something to send now and then, too
+        using var steady = new Steadily(target.System);
+        InputLane? lane = null;
+        var answer = new byte[16 + BackSize]; // lane's thread only
+        long answered = 0;
+        try
         {
-            cts.CancelAfter(target.Active ? InputLink.Patience : TimeSpan.FromSeconds(15));
-            var (type, p) = await ch.ReceiveAsync(cts.Token);
-            if (target.TakeEnded() is { } ended) await Back(ended, -1); // locked, or stopped by someone here
-            if (type == Msg.Ping)
+            while (true)
             {
-                if (allowed() is null) return;
-                await ch.SendAsync(Msg.Pong, p, cts.Token);
-                continue;
+                Patient();
+                var (type, p) = await ch.ReceiveAsync(cts.Token);
+                if (input.Ended() is { } ended) await Send(Msg.InputBack, ended); // locked, or stopped by someone here
+                steady.Use(target.Active);
+                if (type == Msg.Ping)
+                {
+                    if (allowed() is null) return;
+                    if (p.Length == 11 && p.Span[8] == Offer && Take(p.Span) is { } port) p = (byte[])[.. p.Span[..8], Taken, (byte)(port >> 8), (byte)port];
+                    await Send(Msg.Pong, p);
+                    lane?.Send(default); // opens the way through a firewall on this computer
+                    continue;
+                }
+                if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
+                for (int i = 0; i < p.Length; i += InputEvent.Size)
+                    if (input.Next(InputEvent.Read(p.Span[i..])) is { } back) await Send(Msg.InputBack, back);
             }
-            if (type != Msg.Data || p.Length % InputEvent.Size != 0) throw new ProtocolException($"Unexpected {type}.");
-            for (int i = 0; i < p.Length; i += InputEvent.Size)
-                if (target.Play(InputEvent.Read(p.Span[i..])) is { } end) await Back(end.Visit, end.Along, end.Along < 0 ? null : target.Used);
+        }
+        finally { input.Close(); lane?.Dispose(); }
+
+        void Patient() => cts.CancelAfter(target.Active ? InputLink.Patience : TimeSpan.FromSeconds(15));
+
+        int? Take(ReadOnlySpan<byte> offer)
+        {
+            if (InputLane.Unknown) return null;
+            try
+            {
+                lane ??= new InputLane(ch, Hear);
+                lane.Connect(ch.There.Address, offer[9] << 8 | offer[10]);
+                return lane.Port;
+            }
+            catch (SocketException) { return null; } // then everything goes through TCP, as before
         }
 
-        ValueTask Back(int visit, int along, (int X, int Y)? used = null)
+        void Hear(InputLane from, ReadOnlyMemory<byte> p)
         {
-            BinaryPrimitives.WriteInt32BigEndian(back, visit);
-            BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(4), along);
-            BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(8), used?.X ?? 0);
-            BinaryPrimitives.WriteInt32BigEndian(back.AsSpan(12), used?.Y ?? 0);
-            return ch.SendAsync(Msg.InputBack, back.AsMemory(0, used is null ? 8 : 16), cts.Token); // older versions expect 8
+            var back = input.Hear(p.Span, answer, out int size) ?? input.Ended();
+            if (back is not null || p.Span[24] > 0 || Stopwatch.GetElapsedTime(answered).TotalMilliseconds >= Answer)
+            {
+                answered = Stopwatch.GetTimestamp();
+                from.Send(answer.AsSpan(0, size));
+            }
+            try
+            {
+                Patient();
+                if (back is not null) _ = Send(Msg.InputBack, back).ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // when it fails, the other loop ends as well
+            }
+            catch (ObjectDisposedException) { } // over
+        }
+
+        async Task Send(Msg type, ReadOnlyMemory<byte> payload)
+        {
+            await one.WaitAsync(cts.Token);
+            try { await ch.SendAsync(type, payload, cts.Token); }
+            finally { one.Release(); }
         }
     }
+}
+
+/// <summary>Keeps the system from saving power while the mouse is used across the two computers, and a little longer.</summary>
+internal sealed class Steadily(IInputSystem system) : IDisposable
+{
+    private long _until;
+    private bool _on;
+
+    public void Use(bool now)
+    {
+        if (now) _until = Environment.TickCount64 + 10_000;
+        if (_on != Environment.TickCount64 < _until) Set(!_on);
+    }
+
+    private void Set(bool on) { _on = on; system.Steady(on); }
+    public void Dispose() { if (_on) Set(false); }
 }

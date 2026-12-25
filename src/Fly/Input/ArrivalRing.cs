@@ -6,7 +6,7 @@ namespace Fly;
 
 /// <summary>
 /// The <see cref="Ripple"/> around the pointer, to show on which computer it is now. Clicks go through it, and it never
-/// becomes active. Lives on the thread of the input hook, so everything here has to be quick.
+/// becomes active.
 /// </summary>
 internal sealed unsafe class ArrivalRing : Form
 {
@@ -24,7 +24,7 @@ internal sealed unsafe class ArrivalRing : Form
         (FormBorderStyle, ShowInTaskbar, StartPosition, AutoScaleMode, Text) = (FormBorderStyle.None, false, FormStartPosition.Manual, AutoScaleMode.None, "Fly pointer ring");
         Bounds = new Rectangle(0, 0, 1, 1);
         _timer.Tick += (_, _) => Step();
-        // Now, because the first arrival, and with it the mouse, shouldn't wait for it.
+        // Now, so that the first arrival shows at once.
         _ = Handle;
         Prepare(_look);
         _ripple.Draw(0.5, _scale, new(_pixels, _side * _side));
@@ -101,4 +101,40 @@ internal sealed unsafe class ArrivalRing : Form
     [DllImport("gdi32")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
     [DllImport("gdi32")] private static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32")] private static extern bool DeleteObject(IntPtr o);
+}
+
+/// <summary>Draws the arrivals. A thread of its own, because the mouse waits for the thread of the hooks with every movement.</summary>
+/// <param name="attach">Runs first, to move the thread to another desktop.</param>
+internal sealed class RingThread(Action? attach)
+{
+    private SynchronizationContext? _here;
+    private Thread? _thread;
+
+    public void Start()
+    {
+        if (_thread is not null) return;
+        using var ready = new ManualResetEventSlim();
+        _thread = new Thread(() =>
+        {
+            attach?.Invoke();
+            SynchronizationContext.SetSynchronizationContext(_here = new WindowsFormsSynchronizationContext());
+            ready.Set();
+            using (_ring = new ArrivalRing()) Application.Run();
+            _ring = null;
+        }) { IsBackground = true, Name = "Ring" };
+        _thread.SetApartmentState(attach is null ? ApartmentState.STA : ApartmentState.MTA); // as for the hooks
+        _thread.Start();
+        ready.Wait(5000);
+    }
+
+    private ArrivalRing? _ring; // that thread only
+
+    public void Do(Action<ArrivalRing> what) => _here?.Post(_ => { if (_ring is { } r) what(r); }, null);
+
+    public void Stop()
+    {
+        _here?.Post(_ => Application.ExitThread(), null);
+        _thread?.Join(2000);
+        (_here, _thread) = (null, null);
+    }
 }

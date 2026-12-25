@@ -18,6 +18,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
     <Using Include="Xunit" />
     <ProjectReference Include="..\..\src\Fly.Linux\Fly.Linux.csproj" />
-    <Compile Include="..\Fly.Tests\Pair.cs;..\Fly.Tests\FakeHost.cs;..\Fly.Tests\TransferTests.cs;..\Fly.Tests\SecurityTests.cs;..\Fly.Tests\ClipboardAndDiscoveryTests.cs;..\Fly.Tests\UpdateTests.cs;..\Fly.Tests\InputTests.cs;..\Fly.Tests\GuardTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Fly.Tests\Pair.cs;..\Fly.Tests\FakeHost.cs;..\Fly.Tests\TransferTests.cs;..\Fly.Tests\SecurityTests.cs;..\Fly.Tests\ClipboardAndDiscoveryTests.cs;..\Fly.Tests\UpdateTests.cs;..\Fly.Tests\InputTests.cs;..\Fly.Tests\SmoothTests.cs;..\Fly.Tests\GuardTests.cs" LinkBase="Shared" />
   </ItemGroup>
 </Project>

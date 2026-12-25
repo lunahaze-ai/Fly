@@ -21,7 +21,12 @@ internal sealed class InputLink : IDisposable
     private readonly AppConfig _config;
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _lock = new();
-    private readonly List<InputEvent> _queue = [];
+    private readonly InputOut _outbox = new(); // under the lock
+    private readonly AutoResetEvent _say = new(false);
+    private readonly Steadily _steady;
+    private volatile bool _laneWorks;
+    private long _unanswered, _peakUntil;
+    private double _peak;
     private readonly SemaphoreSlim _some = new(0);
     private readonly double[] _trips = new double[1000]; // milliseconds, during visits
     private int _tripCount;
@@ -49,7 +54,7 @@ internal sealed class InputLink : IDisposable
 
     public InputLink(TransferNode node, IInputSystem system, AppConfig config)
     {
-        (_node, _system, _config) = (node, system, config);
+        (_node, _system, _config, _steady) = (node, system, config, new(system));
         Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere, How);
         Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds, How);
         system.Interrupted += Interrupt;
@@ -97,17 +102,24 @@ internal sealed class InputLink : IDisposable
 
     private void OnCrash(object s, UnhandledExceptionEventArgs e) => Target.Release();
 
-    /// <summary>Called by the input hook. Movements that wait for the network are added up, so they never pile up.</summary>
+    /// <summary>Called by the input hook, so it only notes the event and wakes whoever sends it.</summary>
     private void Push(InputEvent e)
     {
         lock (_lock)
         {
             if (!_connected) return;
-            if (e.Kind == InputKind.Move && _queue.Count > 0 && _queue[^1] is { Kind: InputKind.Move } m) { _queue[^1] = new(InputKind.Move, m.A + e.A, m.B + e.B); return; }
-            _queue.Add(e);
+            _outbox.Add(e);
+            if (_outbox.Lane) _say.Set();
+            if (_outbox.Waiting == 0 && Fast) return; // TCP needn't carry this movement
         }
-        _some.Release();
+        WakeTcp();
     }
+
+    private void WakeTcp() { if (_some.CurrentCount == 0) _some.Release(); }
+
+    /// <summary>The fast lane gets through. When answers stay away, TCP carries the movements, too, until they come again.</summary>
+    private bool Fast => _laneWorks && (Interlocked.Read(ref _unanswered) is var u && u == 0 || Stopwatch.GetElapsedTime(u).TotalMilliseconds < 150);
+    internal bool UsesLane => Fast; // for tests
 
     /// <summary>The other computer's guard connected. It is used in place of the normal connection until it ends.</summary>
     private async Task UseGuardAsync(SecureChannel ch)
@@ -146,7 +158,7 @@ internal sealed class InputLink : IDisposable
             { Status = e is TransferException ? e.Message : "The connection was lost. Trying again…"; }
             finally
             {
-                lock (_lock) { _connected = false; _queue.Clear(); if (_guard == guard) _guard = null; }
+                lock (_lock) { _connected = false; _outbox.Clear(); if (_guard == guard) _guard = null; }
                 Source.Return();
                 guard?.Done.TrySetResult();
             }
@@ -163,38 +175,107 @@ internal sealed class InputLink : IDisposable
             using var ch = guard ?? await _node.OpenInputAsync(cts.Token);
             using var close = ch.CloseOn(cts.Token);
             Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp());
-            lock (_lock) { _queue.Clear(); _connected = true; }
+            lock (_lock) { _outbox.Clear(); _connected = true; }
+            using var lane = OpenLane(ch);
             ShowStatus();
-            var listen = ListenAsync(ch, cts.Token);
-            try { await SpeakAsync(ch, listen, cts.Token); }
-            finally { cts.Cancel(); try { await listen; } catch (Exception) { } }
+            var listen = ListenAsync(ch, lane, cts.Token);
+            try { await SpeakAsync(ch, lane, listen, cts.Token); }
+            finally { cts.Cancel(); _say.Set(); try { await listen; } catch (Exception) { } }
         }
-        finally { lock (_lock) _session = null; }
+        finally { _laneWorks = false; lock (_lock) _session = null; }
     }
 
-    private async Task SpeakAsync(SecureChannel ch, Task listen, CancellationToken ct)
+    /// <summary>Offered with the first ping. Without it everything goes through TCP.</summary>
+    private InputLane? OpenLane(SecureChannel ch)
+    {
+        (_laneWorks, _unanswered) = (false, 0);
+        try { return new InputLane(ch, HearLane); }
+        catch (SocketException) { return null; }
+    }
+
+    // Milliseconds between datagrams: while the mouse moves, until something is confirmed, while the mouse rests (so that no
+    // Wi-Fi radio falls asleep and makes the next movement wait), and after it rested long.
+    private const int Moving = 3, Unconfirmed = 20, Resting = 40, Long = 250, AtHome = 2000;
+
+    /// <summary>The thread that sends through the fast lane.</summary>
+    private void SpeakFast(InputLane lane, CancellationToken ct)
+    {
+        var buffer = new byte[InputOut.DatagramSize];
+        long said = 0, used = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            int n = 0;
+            double wait;
+            bool late;
+            lock (_lock)
+            {
+                if (!_outbox.Lane) return;
+                long now = Stopwatch.GetTimestamp();
+                if (_outbox.Unsaid) used = now;
+                double since = Stopwatch.GetElapsedTime(said, now).TotalMilliseconds;
+                wait = (_outbox.Urgent ? 0 : _outbox.Unsaid ? Moving : !_outbox.Confirmed ? Unconfirmed : !Source.Away ? AtHome : Stopwatch.GetElapsedTime(used, now).TotalSeconds < 30 ? Resting : Long) - since;
+                if (wait < 0.3)
+                {
+                    n = _outbox.Write(buffer, now);
+                    said = now;
+                    Interlocked.CompareExchange(ref _unanswered, now, 0);
+                }
+                late = _outbox.Untold && !Fast;
+            }
+            if (late) WakeTcp();
+            if (n > 0) lane.Send(buffer.AsSpan(0, n));
+            else _say.WaitOne((int)Math.Ceiling(wait));
+        }
+    }
+
+    private void HearLane(InputLane lane, ReadOnlyMemory<byte> m)
+    {
+        var p = m.Span;
+        if (p.Length == 0) return; // it only opened the way
+        if (p.Length is not (16 or 16 + InputServer.BackSize)) throw new ProtocolException("Bad answer.");
+        long now = Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref _heard, now);
+        Interlocked.Exchange(ref _unanswered, 0);
+        _laneWorks = true;
+        lock (_lock) _outbox.Confirm(BinaryPrimitives.ReadInt32BigEndian(p[8..]), BinaryPrimitives.ReadInt32BigEndian(p[12..]));
+        if (Source.Away) Trip(Stopwatch.GetElapsedTime(BinaryPrimitives.ReadInt64BigEndian(p), now).TotalMilliseconds);
+        if (p.Length > 16) ComeBack(p[16..]);
+    }
+
+    /// <summary>Keeps the worst of each tenth of a second.</summary>
+    private void Trip(double ms)
+    {
+        _peak = Math.Max(_peak, ms);
+        if (Environment.TickCount64 < _peakUntil) return;
+        _trips[_tripCount++ % _trips.Length] = _peak;
+        (_peak, _peakUntil) = (0, Environment.TickCount64 + 100);
+    }
+
+    private async Task SpeakAsync(SecureChannel ch, InputLane? lane, Task listen, CancellationToken ct)
     {
         var buffer = new byte[InputEvent.Size * InputEvent.MaxBatch];
-        var stamp = new byte[8];
+        var stamp = new byte[11];
         long pinged = 0, looked = Stopwatch.GetTimestamp();
         while (true)
         {
-            await _some.WaitAsync(Source.Away ? AwayPing : IdlePing, ct);
+            if (pinged != 0) await _some.WaitAsync(Source.Away ? AwayPing : IdlePing, ct);
+            _steady.Use(Source.Away);
             if (listen.IsCompleted) await listen; // tells why
             int n = 0;
             lock (_lock)
             {
-                n = Math.Min(_queue.Count, InputEvent.MaxBatch);
-                for (int i = 0; i < n; i++) _queue[i].Write(buffer.AsSpan(i * InputEvent.Size));
-                _queue.RemoveRange(0, n);
-                if (_queue.Count > 0) _some.Release();
+                if (_outbox is { Lane: true, Untold: true } && !Fast) _outbox.Tell();
+                n = _outbox.Take(buffer);
+                if (_outbox.Waiting > 0) WakeTcp();
             }
-            if (n > 0) await ch.SendAsync(Msg.Data, buffer.AsMemory(0, n * InputEvent.Size), ct);
+            if (n > 0) await ch.SendAsync(Msg.Data, buffer.AsMemory(0, n), ct);
             if (Stopwatch.GetElapsedTime(pinged) >= (Source.Away ? AwayPing : IdlePing) * 0.9)
             {
                 pinged = Stopwatch.GetTimestamp();
                 BinaryPrimitives.WriteInt64BigEndian(stamp, pinged);
-                await ch.SendAsync(Msg.Ping, stamp, ct);
+                bool offers = lane is not null && !_outbox.Lane;
+                if (offers) (stamp[8], stamp[9], stamp[10]) = (InputServer.Offer, (byte)(lane!.Port >> 8), (byte)lane.Port);
+                await ch.SendAsync(Msg.Ping, stamp.AsMemory(0, offers ? 11 : 8), ct);
             }
             if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _heard)) > (Source.Away ? Patience : IdlePing * 3)) throw new IOException("Silence.");
             if (!Source.Away && Stopwatch.GetElapsedTime(looked) > IdlePing * 2)
@@ -205,26 +286,37 @@ internal sealed class InputLink : IDisposable
         }
     }
 
-    private async Task ListenAsync(SecureChannel ch, CancellationToken ct)
+    private async Task ListenAsync(SecureChannel ch, InputLane? lane, CancellationToken ct)
     {
         while (true)
         {
             var (type, p) = await ch.ReceiveAsync(ct);
             Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp());
-            if (type == Msg.Pong && p.Length == 8)
+            if (type == Msg.Pong && p.Length is 8 or 11)
             {
+                if (lane is not null && !_outbox.Lane && p.Length == 11 && p.Span[8] == InputServer.Taken)
+                {
+                    lane.Connect(ch.There.Address, p.Span[9] << 8 | p.Span[10]);
+                    lock (_lock) _outbox.UseLane();
+                    new Thread(() => SpeakFast(lane, ct)) { IsBackground = true, Name = "Input out", Priority = ThreadPriority.Highest }.Start();
+                }
                 if (!Source.Away) continue;
-                _trips[_tripCount++ % _trips.Length] = Stopwatch.GetElapsedTime(BinaryPrimitives.ReadInt64BigEndian(p.Span)).TotalMilliseconds;
+                if (!_laneWorks) _trips[_tripCount++ % _trips.Length] = Stopwatch.GetElapsedTime(BinaryPrimitives.ReadInt64BigEndian(p.Span)).TotalMilliseconds;
                 ShowStatus();
             }
             else if (type == Msg.InputBack && (p.Length is 8 or 16))
-            {
-                int along = BinaryPrimitives.ReadInt32BigEndian(p.Span[4..]);
-                (int, int)? used = p.Length == 16 ? (BinaryPrimitives.ReadInt32BigEndian(p.Span[8..]), BinaryPrimitives.ReadInt32BigEndian(p.Span[12..])) : null;
-                Source.Return(along is >= 0 and <= 65535 ? along : null, BinaryPrimitives.ReadInt32BigEndian(p.Span), used);
-            }
+                ComeBack(p.Span);
             else throw new ProtocolException($"Unexpected {type}.");
         }
+    }
+
+    /// <summary>The other computer ended a visit. May be told more than once.</summary>
+    private void ComeBack(ReadOnlySpan<byte> p)
+    {
+        int along = BinaryPrimitives.ReadInt32BigEndian(p[4..]);
+        bool crossed = along is >= 0 and <= 65535;
+        (int, int)? used = crossed && p.Length == InputServer.BackSize ? (BinaryPrimitives.ReadInt32BigEndian(p[8..]), BinaryPrimitives.ReadInt32BigEndian(p[12..])) : null;
+        Source.Return(crossed ? along : null, BinaryPrimitives.ReadInt32BigEndian(p), used);
     }
 
     /// <summary>Round trips during visits, in milliseconds.</summary>
@@ -245,6 +337,7 @@ internal sealed class InputLink : IDisposable
         _stop.Cancel();
         Source.Return();
         Target.Release();
+        _steady.Dispose();
         _system.Dispose();
     }
 }

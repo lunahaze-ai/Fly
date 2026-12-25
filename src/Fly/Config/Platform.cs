@@ -17,6 +17,7 @@ internal static class Platform
         return Task.FromResult(i.ProductName == "Fly" ? new Version(i.FileMajorPart, i.FileMinorPart, i.FileBuildPart) : null);
     }
 
+    public static void SendFirst(System.Net.Sockets.Socket s) => Steadiness.SendFirst(s);
     public static bool IsPlainFile(string path) => true;
     public static void MakeRunnable(string file) { }
     public static void CleanUpAfterUpdate() { }

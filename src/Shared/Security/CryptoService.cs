@@ -50,6 +50,9 @@ internal static class CryptoService
         return (k[..32], k[32..64], k[64..]);
     }
 
+    /// <summary>For the datagrams next to a connection, so that no number is ever used twice with the same key.</summary>
+    public static byte[] LaneKey(byte[] channelKey) => HKDF.DeriveKey(HashAlgorithmName.SHA256, channelKey, KeySize, info: "Fly input lane v1"u8.ToArray());
+
     /// <summary>The six digits shown on both screens.</summary>
     public static string PairingCode(byte[] transcript)
     {

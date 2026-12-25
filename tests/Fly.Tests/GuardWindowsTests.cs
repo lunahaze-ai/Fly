@@ -115,7 +115,7 @@ public class GuardWindowsTests
                 Assert.False(IsWindowVisible(ring.Handle));
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 ring.ShowNow(new());
-                Assert.InRange(clock.ElapsedMilliseconds, 0, 30); // the input hook shares its thread
+                Assert.InRange(clock.ElapsedMilliseconds, 0, 30);
                 Assert.True(IsWindowVisible(ring.Handle));
                 while (clock.ElapsedMilliseconds < 1500 && IsWindowVisible(ring.Handle)) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
                 Assert.InRange(clock.ElapsedMilliseconds, 600, 1100);

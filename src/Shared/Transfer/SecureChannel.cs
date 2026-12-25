@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 
@@ -30,7 +31,14 @@ internal sealed class SecureChannel : IDisposable
         _socket = socket;
         _tx = new AesGcm(txKey, CryptoService.TagSize);
         _rx = new AesGcm(rxKey, CryptoService.TagSize);
+        (Here, There) = ((IPEndPoint)socket.LocalEndPoint!, (IPEndPoint)socket.RemoteEndPoint!);
+        LaneKeys = (CryptoService.LaneKey(txKey), CryptoService.LaneKey(rxKey));
     }
+
+    public IPEndPoint Here { get; }
+    public IPEndPoint There { get; }
+    /// <summary>For the <see cref="InputLane"/> next to this connection: to send and to receive.</summary>
+    public (byte[] Tx, byte[] Rx) LaneKeys { get; }
 
     /// <summary>Fill this, then call <see cref="SendChunkAsync"/>: the data is encrypted in place.</summary>
     public Memory<byte> ChunkBuffer => _txBuf.AsMemory(Head, ChunkSize);

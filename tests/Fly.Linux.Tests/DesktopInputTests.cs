@@ -174,6 +174,7 @@ public class DesktopInputTests
         using var i = new X11Input(at);
         i.MoveTo(200, 150);
         nint d = X.XOpenDisplay(at);
+        X.OwnDisplays[d] = true; // a ring may go between two questions about it
         unsafe int Size()
         {
             int found = 0;

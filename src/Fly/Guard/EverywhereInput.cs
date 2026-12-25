@@ -22,7 +22,7 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     {
         _open = open ?? (() => OpenInputDesktop(0, false, 0x10000000));
         _inner = new WindowsInput(() => _hookedOn = Attach());
-        new Thread(() => { foreach (var a in _work.GetConsumingEnumerable()) a(); }) { IsBackground = true, Name = "Play", Priority = ThreadPriority.AboveNormal }.Start();
+        new Thread(() => { foreach (var a in _work.GetConsumingEnumerable()) a(); }) { IsBackground = true, Name = "Play", Priority = ThreadPriority.Highest }.Start();
         _follow = new(_ => Follow(), null, 250, 250);
     }
 
@@ -86,6 +86,7 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     public void KeepMenusShut() => Do(() => { _inner.KeepMenusShut(); return true; });
     public void ShowArrival() => _inner.ShowArrival();
     public ArrivalLook Ring { set => _inner.Ring = value; }
+    public void Steady(bool on) => _inner.Steady(on);
     public bool OnDesktop => Do(() => true);
     public bool SeesKeys => true;
     /// <summary>The lock screen and UAC prompts fill the screen, too, but nothing there needs the pointer to stay.</summary>

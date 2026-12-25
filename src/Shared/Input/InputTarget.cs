@@ -23,6 +23,7 @@ internal sealed class InputTarget(IInputSystem system, Func<bool> busy, Func<int
     private Timer? _retry;
 
     public bool Active { get; private set; }
+    public IInputSystem System => system;
 
     /// <returns>When the pointer went back: the visit that ended and the place along the edge, or -1 when this computer refused.</returns>
     public (int Visit, int Along)? Play(InputEvent e)

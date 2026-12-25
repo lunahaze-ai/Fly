@@ -24,6 +24,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     public WindowsInput(Action? attach = null)
     {
         _attach = attach;
+        _rings = new(attach);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnScreens;
     }
     private void OnScreens(object? s, EventArgs e) { _screens = null; _source?.Return(); }
@@ -43,6 +44,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
             {
                 _hooks?.Post(_ => Application.ExitThread(), null);
                 _thread?.Join(2000);
+                _rings.Stop();
                 (_hooks, _thread) = (null, null);
                 return;
             }
@@ -52,11 +54,12 @@ internal sealed unsafe class WindowsInput : IInputSystem
             _thread.SetApartmentState(_attach is null ? ApartmentState.STA : ApartmentState.MTA); // STA makes a window, which ties the thread to its desktop
             _thread.Start();
             ready.Wait(5000);
+            _rings.Start();
         }
     }
 
     private Blank? _blank; // hook thread only
-    private ArrivalRing? _ring; // too
+    private readonly RingThread _rings;
     private IntPtr _mouse, _keyboard;
     private long _heard;
     private HookProc? _onMouse, _onKey; // kept, or the garbage collector would take them from under Windows
@@ -67,7 +70,6 @@ internal sealed unsafe class WindowsInput : IInputSystem
         SynchronizationContext.SetSynchronizationContext(_hooks = new WindowsFormsSynchronizationContext());
         (_onMouse, _onKey) = (OnMouse, OnKey);
         SetHooks();
-        _ring = new ArrivalRing();
         // Tells when the lock screen, Ctrl+Alt+Del or a UAC prompt comes up. The hooks see nothing there, not even a release.
         WinEventProc onSwitch = (_, _, _, _, _, _, _) => Interrupted?.Invoke();
         var switches = SetWinEventHook(0x0020, 0x0020, 0, onSwitch, 0, 0, 0);
@@ -80,8 +82,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
         GC.KeepAlive(onSwitch);
         Unhook();
         _blank?.Dispose();
-        _ring?.Dispose();
-        (_blank, _ring) = (null, null);
+        _blank = null;
     }
 
     private void SetHooks()
@@ -169,8 +170,11 @@ internal sealed unsafe class WindowsInput : IInputSystem
         SetCursorPos(x, y);
     }, null);
 
-    public void ShowArrival() => _hooks?.Post(_ => _ring?.Start(Ring), null);
+    public void ShowArrival() => _rings.Do(r => r.Start(Ring));
+    public void Steady(bool on) => Steadiness.Use(on);
     public ArrivalLook Ring { get; set; } = new();
+    internal void ShowEffectNow() => _rings.Do(r => r.ShowNow(Ring)); // also over a full-screen program, for tests
+    internal void OnHookThread(Action a) => _hooks?.Post(_ => a(), null);
 
     /// <summary>A small window that can't be seen and shows no pointer. Clicks never reach it: they are on the other computer.</summary>
     private sealed class Blank : Form

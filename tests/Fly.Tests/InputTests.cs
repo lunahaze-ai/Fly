@@ -24,7 +24,8 @@ public class InputTests
         public (int X, int Y) Position { get; set; } = (500, 400);
         private bool Do(string s) { if (!Refuse) Log.Enqueue(s); return !Refuse; }
         public bool MoveTo(int x, int y) { if (Refuse) return false; Position = (x, y); Moved?.Invoke(); return true; }
-        public bool Button(int b, bool down) { Hold(-b, down); return Do($"button {b} {down}"); }
+        public readonly ConcurrentQueue<(int X, int Y)> Clicks = new();
+        public bool Button(int b, bool down) { Hold(-b, down); if (down) Clicks.Enqueue(Position); return Do($"button {b} {down}"); }
         public bool Wheel(int a, bool s) => Do($"wheel {a} {s}");
         public bool Key(int c, bool down) { Hold(c, down); if (down && Locks is { } l) Locks = (l.Caps ^ c == KeyCode.CapsLock, l.Num ^ c == KeyCode.NumLock); return Do($"key {KeyCode.Vk(c):X} {down}"); }
         private void Hold(int c, bool down) { if (Refuse || Ignore) return; if (down) Down[c] = true; else Down.TryRemove(c, out _); }
@@ -461,7 +462,7 @@ public class InputTests
 
     // ---- two engines ----
 
-    private sealed class Two(ScreenRect? b = null) : IDisposable
+    internal sealed class Two(ScreenRect? b = null) : IDisposable
     {
         public readonly Pair P = new();
         public readonly Computer A = new(), B = new(b ?? new ScreenRect(0, 0, 2000, 1600));
@@ -480,10 +481,49 @@ public class InputTests
         public void Dispose() { La.Dispose(); Lb.Dispose(); P.Dispose(); }
     }
 
-    private static async Task Until(Func<bool> f, string what, int ms = 8000)
+    internal static async Task Until(Func<bool> f, string what, int ms = 8000)
     {
         for (var t = Stopwatch.StartNew(); t.ElapsedMilliseconds < ms; await Task.Delay(5)) if (f()) return;
         Assert.Fail(what);
+    }
+
+    /// <summary>Whatever gets lost on the way: each click lands where the hand made it, each key comes once and in order, and the mouse comes back.</summary>
+    [Theory, InlineData(0), InlineData(30), InlineData(100), InlineData(-1)]
+    public async Task NothingIsLostWithTheDatagrams(int percent)
+    {
+        InputLane.Lose = percent > 0 ? () => Random.Shared.Next(100) < percent : null;
+        InputLane.Unknown = percent < 0; // an older version on the other side
+        try
+        {
+            using var t = await new Two(new ScreenRect(0, 0, 3000, 3000)).Start();
+            if (percent is 0 or 30) await Until(() => t.La.UsesLane, "fast lane");
+            await t.Cross();
+            t.B.Position = (1500, 1500);
+            var clicks = new List<(int, int)>();
+            var log = new List<string>();
+            var (x, y) = (1500, 1500);
+            var random = new Random(percent);
+            for (int i = 0; i < 1500; i++)
+            {
+                int dx = random.Next(-9, 10), dy = random.Next(-9, 10);
+                (x, y) = (x + dx, y + dy);
+                t.A.Push(t.La.Source, dx, dy);
+                if (i % 50 == 20) { t.La.Source.Button(1, true); clicks.Add((x, y)); log.Add("button 1 True"); }
+                if (i % 50 == 30) { t.La.Source.Button(1, false); log.Add("button 1 False"); }
+                if (i % 50 == 40) for (int k = 0x10; k < 0x14; k++) { t.La.Source.Key(k, true, 0); t.La.Source.Key(k, false, 0); log.AddRange(["key 0 True", "key 0 False"]); }
+                if (i % 3 == 0) await Task.Delay(1);
+            }
+            await Until(() => t.B.Log.Count >= log.Count && t.B.Position == (x, y), "everything on B");
+            Assert.Equal(clicks, t.B.Clicks);
+            Assert.Equal(log, t.B.Log);
+            Assert.Equal(percent is 0 or 30, t.La.UsesLane);
+            t.A.Push(t.La.Source, -5000, 0);
+            await Until(() => !t.La.Source.Away && !t.Lb.Target.Active, "back on A");
+            Assert.InRange(t.A.Position.X, 0, 999);
+            InputLane.Lose = null;
+            if (percent == 100) await Until(() => t.La.UsesLane, "the fast lane works again");
+        }
+        finally { (InputLane.Lose, InputLane.Unknown) = (null, false); }
     }
 
     [Fact] public async Task MouseAndKeyboardWorkOnTheOtherComputer()

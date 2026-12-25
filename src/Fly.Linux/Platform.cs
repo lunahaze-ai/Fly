@@ -15,6 +15,10 @@ internal static class Platform
     public static string CacheFolder => Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } c ? c : Path.Combine(Home, ".cache");
     public static string DataFolder => Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } c ? c : Path.Combine(Home, ".local", "share");
 
+    /// <summary>These packets go before all others, in this computer and on the Wi-Fi.</summary>
+    public static void SendFirst(System.Net.Sockets.Socket s) =>
+        s.SetSocketOption(System.Net.Sockets.SocketOptionLevel.IP, System.Net.Sockets.SocketOptionName.TypeOfService, 0xB8);
+
     [DllImport("libc")] private static extern unsafe int statx(int folder, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, byte* result);
 
     /// <summary>Not a pipe, a socket or a device.</summary>

@@ -2,12 +2,13 @@ using System.Buffers.Binary;
 
 namespace Fly;
 
-internal enum InputKind : byte { Enter = 1, Leave, Move, Button, Wheel, Key }
+internal enum InputKind : byte { Enter = 1, Leave, Move, Button, Wheel, Key, SumX, SumY }
 
 /// <summary>
 /// One mouse or keyboard event on its way to the other computer: 9 bytes.
 /// Enter: A = where along the edge (0 to 65535), B = the edge it left through + visit * 4, see <see cref="Arrival"/>. Move: A, B = pixels there.
 /// Button: A = 1 left, 2 right, 3 middle, 4 and 5 the extra ones. Wheel: A = amount, B = 1 when sideways.
+/// SumX and SumY, only next to an <see cref="InputLane"/>: A = movements since the last other event, B = all of them together.
 /// Key: A = <see cref="KeyCode"/>. Button and Key: B = 1 when pressed.
 /// </summary>
 internal readonly record struct InputEvent(InputKind Kind, int A = 0, int B = 0)
@@ -32,6 +33,7 @@ internal readonly record struct InputEvent(InputKind Kind, int A = 0, int B = 0)
             InputKind.Move => e.A is > -100_000 and < 100_000 && e.B is > -100_000 and < 100_000,
             InputKind.Button => e.A is >= 1 and <= 5 && e.B is 0 or 1,
             InputKind.Wheel => e.A is > -100_000 and < 100_000 && e.B is 0 or 1,
+            InputKind.SumX or InputKind.SumY => e.A > 0 && e.B is > -1_000_000_000 and < 1_000_000_000,
             InputKind.Key => e.A is > 0 and <= 0xFFFFFF && e.B is 0 or 1,
             _ => false,
         };
@@ -112,6 +114,8 @@ internal interface IInputSystem : IDisposable
     InFront Front(int x, int y) => InFront.Windows;
     /// <summary>The keyboard can be heard while the mouse is here, so the shortcut also works from here.</summary>
     bool HearsShortcut => true;
+    /// <summary>The mouse goes between the computers now, so the system should save no power at the cost of delays. May take a moment.</summary>
+    void Steady(bool on) { }
     /// <summary>What is missing before this works, for the settings page, or null.</summary>
     string? Problem => null;
     /// <summary>Whether the system lets this program move the pointer and type.</summary>
