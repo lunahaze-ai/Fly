@@ -125,6 +125,8 @@ Without it:
 
 While an administrator window is in front on the computer you sit at, Fly takes the focus from it when the mouse crosses, and gives it back when the mouse returns. If Windows doesn't allow that, the mouse stays, because your typing would go to that window, and Fly tells you.
 
+Windows hides the pointer of a computer that has no mouse or touchpad. While the other computer moves it, Fly turns on Mouse Keys, an accessibility setting of Windows, so that you see it. The number pad still types numbers, nothing is saved, and it ends with Fly or as soon as a mouse is connected.
+
 If Fly itself is ended by force on the computer you are controlling, a key you held at that moment can stay down. Press it once there to release it.
 
 </details>

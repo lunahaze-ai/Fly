@@ -97,7 +97,7 @@ internal static class GuardHelper
         using var cts = new CancellationTokenSource();
         var (share, address) = GuardStore.LoadWish();
         var (ring, crossing) = GuardStore.LoadLook();
-        using var input = new EverywhereInput { Ring = ring };
+        using var input = new EverywhereInput(pointer: new(new PointerSettings(wanted: true))) { Ring = ring };
         using var wishes = new GuardWishes(peer.Peer, share, address, GuardStore.SaveWish);
         wishes.LookChanged += (r, c) => { input.Ring = r; crossing = c; GuardStore.SaveLook(r, c); };
         InputTarget? target = null;

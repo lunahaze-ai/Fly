@@ -27,6 +27,10 @@ internal sealed unsafe class WindowsInput : IInputSystem
         _rings = new(attach);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnScreens;
     }
+    /// <summary>Changes a setting of Windows, so tests leave it out.</summary>
+    public ShownPointer? Pointer { get; init; }
+    private (int, int) _seen;
+
     private void OnScreens(object? s, EventArgs e) { _screens = null; _source?.Return(); }
 
     public ScreenMap Screens => _screens ??= new([.. Screen.AllScreens.Select(s => s.Bounds).Select(b => new ScreenRect(b.Left, b.Top, b.Right, b.Bottom, Scale(b)))]);
@@ -45,6 +49,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
                 _hooks?.Post(_ => Application.ExitThread(), null);
                 _thread?.Join(2000);
                 _rings.Stop();
+                if (_attach is null) Pointer?.Dispose(); // the service only goes to another desktop
                 (_hooks, _thread) = (null, null);
                 return;
             }
@@ -74,7 +79,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
         WinEventProc onSwitch = (_, _, _, _, _, _, _) => Interrupted?.Invoke();
         var switches = SetWinEventHook(0x0020, 0x0020, 0, onSwitch, 0, 0, 0);
         using var watch = new System.Windows.Forms.Timer { Interval = 1000 };
-        watch.Tick += (_, _) => { CheckHooks(); LookForEdge(); };
+        watch.Tick += (_, _) => { CheckHooks(); LookForEdge(); LookForPointer(); };
         watch.Start();
         // While an administrator's window is in front, the hooks hear nothing, but Windows still tells where the pointer is.
         _blind = new() { Interval = 15 };
@@ -93,6 +98,16 @@ internal sealed unsafe class WindowsInput : IInputSystem
         _blank?.Dispose();
         _focus?.Dispose();
         (_blank, _focus) = (null, null);
+    }
+
+    /// <summary>Also sees the movements that the service for the lock screen makes.</summary>
+    private void LookForPointer()
+    {
+        if (Pointer is null) return;
+        Pointer.Check();
+        var at = Position;
+        if (at != _seen && _seen != default && _source is { Away: false }) Pointer.Moves(Environment.TickCount64);
+        _seen = at;
     }
 
     private void SetHooks()
@@ -392,6 +407,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     public bool MoveTo(int x, int y)
     {
         KeepAwake();
+        Pointer?.Moves(Environment.TickCount64);
         var before = Position;
         var (nx, ny) = Absolute(x, y, Screens.Bounds);
         if (!Send(new Input { Type = 0, X = nx, Y = ny, MouseFlags = 0x0001 | 0x4000 | 0x8000 })) return false;
@@ -510,6 +526,7 @@ internal sealed unsafe class WindowsInput : IInputSystem
     public void Dispose()
     {
         Listen(null);
+        Pointer?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnScreens;
     }
 

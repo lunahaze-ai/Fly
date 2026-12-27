@@ -12,7 +12,7 @@ internal sealed class App : ApplicationContext, IShell
     private readonly OverlayWindow _overlay;
     private readonly SynchronizationContext _ui;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
-    public IInputSystem? Input { get; } = new WindowsInput();
+    public IInputSystem? Input { get; } = new WindowsInput { Pointer = new(new PointerSettings()) };
     /// <summary>Test copies leave the system alone, and an unpublished build can't be copied as one file.</summary>
     public IGuard? Guard { get; }
     private MainWindow? _window; // made when first opened: WPF is not even loaded before that

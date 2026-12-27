@@ -18,10 +18,10 @@ internal sealed unsafe class EverywhereInput : IInputSystem
     private volatile string? _hookedOn;
 
     /// <param name="open">Opens the desktop in front. Tests use one of their own.</param>
-    public EverywhereInput(Func<IntPtr>? open = null)
+    public EverywhereInput(Func<IntPtr>? open = null, ShownPointer? pointer = null)
     {
         _open = open ?? (() => OpenInputDesktop(0, false, 0x10000000));
-        _inner = new WindowsInput(() => _hookedOn = Attach());
+        _inner = new WindowsInput(() => _hookedOn = Attach()) { Pointer = pointer };
         new Thread(() => { foreach (var a in _work.GetConsumingEnumerable()) a(); }) { IsBackground = true, Name = "Play", Priority = ThreadPriority.Highest }.Start();
         _follow = new(_ => Follow(), null, 250, 250);
     }
