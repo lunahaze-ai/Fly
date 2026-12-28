@@ -15,7 +15,7 @@ internal interface IHost
     void AllowFirewall(); void SkipFirewall();
     void SendPending(); void DismissPending();
     void OpenReceiveFolder(); void PickReceiveFolder();
-    void ConfigChanged(); void Restart(); void UpdateNow(); void ChangeGuard(); void SkipAccess();
+    void ConfigChanged(); void Restart(); void UpdateNow(); void ChangeGuard(); void SkipAccess(); void SkipShare();
 }
 
 internal abstract class Observable : INotifyPropertyChanged
@@ -123,6 +123,7 @@ internal sealed class MainViewModel : Observable
         AskRemove = new Command(() => ConfirmRemove = true);
         CloseDialog = new Command(Dismiss);
         AllowAccess = new Command(() => { AskAccess = false; host.ChangeGuard(); });
+        AllowShare = new Command(() => { AskShare = false; ShareInput = true; });
         Remove = new Command(() => { ConfirmRemove = false; host.RemovePeer(); Page = 0; });
         ApplyPorts = new Command(SavePorts);
         Transfers.CollectionChanged += (_, _) => { Raise(nameof(Busy)); Raise(nameof(ShowSend)); };
@@ -156,6 +157,7 @@ internal sealed class MainViewModel : Observable
     public ICommand AskRemove { get; }
     public ICommand CloseDialog { get; }
     public ICommand AllowAccess { get; }
+    public ICommand AllowShare { get; }
     public ICommand Remove { get; }
     public ICommand ApplyPorts { get; }
 
@@ -210,7 +212,7 @@ internal sealed class MainViewModel : Observable
     public string? PairError { get => _pairError; set => Set(ref _pairError, value); }
     public bool Connecting { get => _connecting; set => Set(ref _connecting, value, also: nameof(CanPair)); }
     public bool CanPair => !_connecting;
-    public string? Code { get => _code; private set => Set(ref _code, value, also: [nameof(CodeText), nameof(CodeSpoken), nameof(AskAccess), nameof(Dialog), nameof(Stays)]); }
+    public string? Code { get => _code; private set => Set(ref _code, value, also: [nameof(CodeText), nameof(CodeSpoken), nameof(AskShare), nameof(AskAccess), nameof(Dialog), nameof(Stays)]); }
     public string? CodeText => _code is null ? null : $"{_code[..3]} {_code[3..]}";
     public string CodeSpoken => _code is null ? "" : "Code " + string.Join(' ', _code.ToCharArray());
     /// <summary>The question is about the other computer's lock screen, not about pairing.</summary>
@@ -258,14 +260,17 @@ internal sealed class MainViewModel : Observable
 
     // ---- dialogs ----
 
-    public bool ConfirmRemove { get => _confirmRemove; private set => Set(ref _confirmRemove, value, also: [nameof(AskAccess), nameof(Dialog)]); }
-    public bool Dialog => Code is not null || ConfirmRemove || AskAccess;
+    public bool ConfirmRemove { get => _confirmRemove; private set => Set(ref _confirmRemove, value, also: [nameof(AskShare), nameof(AskAccess), nameof(Dialog)]); }
+    public bool Dialog => Code is not null || ConfirmRemove || AskShare || AskAccess;
+    /// <summary>Sharing was turned on at the other computer. It has to be on here, too.</summary>
+    public bool AskShare { get => field && Code is null && !ConfirmRemove; set { if (field == value) return; field = value; Raise(); Raise(nameof(AskAccess)); Raise(nameof(Dialog)); } }
     /// <summary>Whether the other computer may also use this one's lock screen, UAC prompts and administrator windows.</summary>
-    public bool AskAccess { get => field && Code is null && !ConfirmRemove; set { if (field == value) return; field = value; Raise(); Raise(nameof(Dialog)); } }
+    public bool AskAccess { get => field && Code is null && !ConfirmRemove && !AskShare; set { if (field == value) return; field = value; Raise(); Raise(nameof(Dialog)); } }
     /// <summary>Esc: always the safe answer.</summary>
     public void Dismiss()
     {
-        if (AskAccess) { AskAccess = false; _host.SkipAccess(); }
+        if (AskShare) { AskShare = false; _host.SkipShare(); }
+        else if (AskAccess) { AskAccess = false; _host.SkipAccess(); }
         ConfirmRemove = false;
         if (Code is not null) AnswerCode(false);
     }
@@ -275,6 +280,7 @@ internal sealed class MainViewModel : Observable
     private void Save([CallerMemberName] string? name = null) { Raise(name); foreach (var s in Summaries) Raise(s); _host.ConfigChanged(); }
     public bool ClipboardSync { get => _config.ClipboardSync; set { _config.ClipboardSync = value; Save(); } }
     public bool ShareInput { get => _config.ShareInput; set { _config.ShareInput = value; Save(); } }
+    public bool AwakeTogether { get => _config.AwakeTogether; set { _config.AwakeTogether = value; Save(); } }
     public int PeerSide { get => (int)_config.PeerSide; set { if (value >= 0) { _config.PeerSide = (Edge)value; Save(); } } }
     /// <summary>Shorter where the shortcut can't take the mouse over: then something else has to.</summary>
     public IReadOnlyList<string> Crossings { get; set; } = ["Right away", "After a push", "Shortcut only"];
@@ -299,6 +305,8 @@ internal sealed class MainViewModel : Observable
     /// <summary>One line for the user, and below it the measured delay, which only shows when they point at it.</summary>
     public string? InputStatus { get; set => Set(ref field, value, also: nameof(InputLine)); }
     public string? InputLine => InputStatus?.Split('\n')[0];
+    /// <summary>False where this system has no way to share them.</summary>
+    public bool CanShareInput { get; set; } = true;
     /// <summary>For the first page: sharing is on, but something is in its way.</summary>
     public string? InputTrouble { get; set => Set(ref field, value); }
     /// <summary>The user set the side on the other computer.</summary>

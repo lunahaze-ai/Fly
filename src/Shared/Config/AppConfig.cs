@@ -25,6 +25,8 @@ internal sealed class AppConfig
     public bool ShareInput { get; set; }
     /// <summary>On which side of this screen the other computer is.</summary>
     public Edge PeerSide { get; set; } = Edge.Right;
+    /// <summary>While someone uses the other computer, this one doesn't go to sleep, or the mouse couldn't come here.</summary>
+    public bool AwakeTogether { get; set; } = true;
     /// <summary>How the pointer leaves this computer's screen. See <see cref="EdgeGate"/>.</summary>
     public Crossing Crossing { get; set; }
     /// <summary>The ring that shows where the pointer arrived on this computer.</summary>

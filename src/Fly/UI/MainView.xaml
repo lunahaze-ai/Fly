@@ -36,6 +36,7 @@
                 <!-- Paired -->
                 <StackPanel Margin="0,0,0,8" Visibility="{Binding Paired, Converter={StaticResource Show}}">
                     <CheckBox Style="{StaticResource Switch}" Margin="16,0" IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" ToolTip="Ctrl+C here, Ctrl+V on the other computer"><TextBlock Style="{StaticResource Body}" Text="Share the clipboard" /></CheckBox>
+                    <CheckBox Style="{StaticResource Switch}" Margin="16,0" IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard" ToolTip="Move the pointer over the screen edge to use the other computer. It can use this one, too." Visibility="{Binding CanShareInput, Converter={StaticResource Show}}"><TextBlock Style="{StaticResource Body}" Text="Share mouse and keyboard" /></CheckBox>
                     <TextBlock x:Name="TroubleLine" Style="{StaticResource Caption}" Text="{Binding InputTrouble, StringFormat=Mouse and keyboard: {0}}" Margin="16,2,16,6" Visibility="{Binding InputTrouble, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" />
 
                     <DockPanel Margin="16,6,8,4" Visibility="{Binding PendingTitle, Converter={StaticResource Show}}">
@@ -98,6 +99,7 @@
                             <Border Height="1" Background="{DynamicResource Border}" Margin="0,6" />
                             <DockPanel MinHeight="36"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeerSide}" AutomationProperties.Name="Where the other computer is"><ComboBoxItem Content="On the left" /><ComboBoxItem Content="On the right" /><ComboBoxItem Content="Above" /><ComboBoxItem Content="Below" /></ComboBox><TextBlock Style="{StaticResource Body}" Text="Other computer" VerticalAlignment="Center" /></DockPanel>
                             <DockPanel MinHeight="36" ToolTip="A push means: keep moving against the edge for a moment. Full-screen programs always need one. Ctrl+Alt+Backspace switches at any time."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Crossings}" SelectedIndex="{Binding Crossing}" AutomationProperties.Name="How the pointer crosses the edge" /><TextBlock Style="{StaticResource Body}" Text="Cross the edge" VerticalAlignment="Center" /></DockPanel>
+                            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding AwakeTogether}" AutomationProperties.Name="Stay awake together" ToolTip="While you use one computer, the other one doesn't go to sleep. Its screen still turns off and locks as usual. Not on battery."><TextBlock Style="{StaticResource Body}" Text="Stay awake together" /></CheckBox>
                             <Border Height="1" Background="{DynamicResource Border}" Margin="0,6" />
                             <DockPanel MinHeight="36" ToolTip="Shows for a moment around the pointer when it comes to this computer."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Effects}" SelectedIndex="{Binding Effect}" AutomationProperties.Name="What shows where the pointer arrives" /><TextBlock Style="{StaticResource Body}" Text="Arrival effect" VerticalAlignment="Center" /></DockPanel>
                             <DockPanel MinHeight="36" Visibility="{Binding HasEffect, Converter={StaticResource Show}}"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding EffectSize}" AutomationProperties.Name="Size of the arrival effect"><ComboBoxItem Content="Small" /><ComboBoxItem Content="Medium" /><ComboBoxItem Content="Large" /></ComboBox><TextBlock Style="{StaticResource Body}" Text="Effect size" VerticalAlignment="Center" /></DockPanel>
@@ -152,6 +154,11 @@
                 <TextBlock Style="{StaticResource Strong}"><Run Text="Unpair" /> <Run Text="{Binding Peer, Mode=OneWay}" /><Run Text="?" /></TextBlock>
                 <TextBlock Style="{StaticResource Caption}" Text="Received files stay. You can pair again later." Margin="0,2,0,16" />
                 <UniformGrid Rows="1" Margin="-4,0"><Button Margin="4,0" Content="Cancel" Command="{Binding CloseDialog}" /><Button Style="{StaticResource Primary}" Margin="4,0" Content="Unpair" Command="{Binding Remove}" AutomationProperties.Name="Confirm unpair" /></UniformGrid>
+            </StackPanel>
+            <StackPanel Visibility="{Binding AskShare, Converter={StaticResource Show}}">
+                <TextBlock Style="{StaticResource Strong}"><Run Text="Share the mouse with" /> <Run Text="{Binding Peer, Mode=OneWay}" /><Run Text="?" /></TextBlock>
+                <TextBlock Style="{StaticResource Caption}" Text="It was turned on there. One mouse and keyboard then work on both computers: move the pointer over the edge of the screen." Margin="0,4,0,16" />
+                <UniformGrid Rows="1" Margin="-4,0"><Button Style="{StaticResource Primary}" Margin="4,0" Content="Share" Command="{Binding AllowShare}" AutomationProperties.Name="Share mouse and keyboard" /><Button Margin="4,0" Content="Not now" Command="{Binding CloseDialog}" /></UniformGrid>
             </StackPanel>
             <StackPanel Visibility="{Binding AskAccess, Converter={StaticResource Show}}">
                 <TextBlock Style="{StaticResource Strong}"><Run Text="Let" /> <Run Text="{Binding Peer, Mode=OneWay}" /> <Run Text="use this whole computer?" /></TextBlock>

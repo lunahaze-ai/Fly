@@ -10,8 +10,10 @@ internal sealed class SendBatch
     /// <summary>Full source paths, in the same order as the offer's items.</summary>
     public List<string> Sources { get; }
     public string Title { get; }
+    /// <summary>See <see cref="Fly.Offer"/>.</summary>
+    public int Age { get; set; }
 
-    public static SendBatch Create(BatchKind kind, IEnumerable<string> paths, CancellationToken ct = default, Guid? id = null)
+    public static SendBatch Create(BatchKind kind, IEnumerable<string> paths, CancellationToken ct = default, Guid? id = null, int age = 0)
     {
         var picked = paths.ToList();
         var items = new List<OfferItem>();
@@ -32,7 +34,7 @@ internal sealed class SendBatch
         }
         if (items.Count == 0) throw new TransferException("Nothing to send.");
         var title = tops.Count == 1 ? tops[0] : $"{tops.Count} items";
-        return new SendBatch(id ?? Guid.NewGuid(), new Offer(kind, items), sources, title);
+        return new SendBatch(id ?? Guid.NewGuid(), new Offer(kind, items), sources, title) { Age = age };
 
         void AddFile(FileInfo f, string rel)
         {

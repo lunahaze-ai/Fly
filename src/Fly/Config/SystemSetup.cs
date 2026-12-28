@@ -37,6 +37,11 @@ internal static class SystemSetup
         catch (Win32Exception) { return false; } // declined
     }
 
+    [DllImport("user32")] public static extern bool LockWorkStation();
+    [DllImport("kernel32")] private static extern uint SetThreadExecutionState(uint what);
+    /// <summary>As if someone had just used it. The screen still goes dark, and the lock comes as usual.</summary>
+    public static void StayAwake() => SetThreadExecutionState(1);
+
     [StructLayout(LayoutKind.Sequential)] private struct LastInput { public int Size; public uint Time; }
     [DllImport("user32")] private static extern bool GetLastInputInfo(ref LastInput i);
 

@@ -68,7 +68,7 @@ internal sealed class DiscoveryService(Identity me, int port, Func<IPAddress?> k
         {
             do
             {
-                IEnumerable<IPAddress> targets = _broadcasts ??= BroadcastAddresses();
+                IEnumerable<IPAddress> targets = (_broadcasts ??= BroadcastAddresses()) ?? [];
                 if (knownPeer() is { } known) targets = targets.Append(known);
                 foreach (var a in targets)
                     try { await _socket!.SendToAsync(packet, SocketFlags.None, new IPEndPoint(a, port), _cts.Token); }
@@ -98,13 +98,20 @@ internal sealed class DiscoveryService(Identity me, int port, Func<IPAddress?> k
     }
 
     /// <summary>One subnet broadcast per adapter: 255.255.255.255 would leave through one adapter only, often a VPN.</summary>
-    private static IPAddress[] BroadcastAddresses()
+    /// <returns>Null: the adapters are just changing, as after sleep. Ask again.</returns>
+    private static IPAddress[]? BroadcastAddresses()
     {
         var found = new HashSet<IPAddress>();
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        NetworkInterface[] all;
+        try { all = NetworkInterface.GetAllNetworkInterfaces(); }
+        catch (NetworkInformationException) { return null; }
+        foreach (var nic in all)
         {
             if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-            foreach (var u in nic.GetIPProperties().UnicastAddresses)
+            UnicastIPAddressInformationCollection addresses;
+            try { addresses = nic.GetIPProperties().UnicastAddresses; }
+            catch (NetworkInformationException) { continue; } // it is just going away
+            foreach (var u in addresses)
                 if (u.Address.AddressFamily == AddressFamily.InterNetwork && u.PrefixLength is > 0 and < 31)
                     found.Add(Broadcast(u.Address, u.PrefixLength));
         }

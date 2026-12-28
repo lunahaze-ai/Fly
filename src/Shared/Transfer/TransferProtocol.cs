@@ -15,7 +15,8 @@ internal enum BatchKind { Files, Clipboard }
 
 /// <param name="Exec">The file may be run as a program. Only Linux says so and only Linux listens; other versions ignore it.</param>
 internal sealed record OfferItem(string Path, long Size, long MTime, bool Dir, bool Exec = false);
-internal sealed record Offer(BatchKind Kind, List<OfferItem> Items)
+/// <param name="Age">For a copy that couldn't be sent at once: how old it is, in milliseconds. A newer copy on the other computer stays. Older versions ignore it.</param>
+internal sealed record Offer(BatchKind Kind, List<OfferItem> Items, int Age = 0)
 {
     [JsonIgnore] public long TotalBytes => Items.Sum(i => i.Size);
 }
@@ -24,7 +25,8 @@ internal sealed record OfferReply(string? Refused, long[] Offsets);
 internal sealed record BatchResult(string? Error, bool Retry);
 
 /// <summary>Comes before the bytes of copied text, HTML and a picture, in this order. The numbers are their lengths.</summary>
-internal sealed record ContentHead(int Text, int Html, int Png, bool Secret, bool Unix);
+/// <param name="Age">See <see cref="Offer"/>.</param>
+internal sealed record ContentHead(int Text, int Html, int Png, bool Secret, bool Unix, int Age = 0);
 
 [JsonSerializable(typeof(ContentHead)), JsonSerializable(typeof(Offer)), JsonSerializable(typeof(OfferReply)), JsonSerializable(typeof(BatchResult))]
 internal sealed partial class WireJson : JsonSerializerContext;

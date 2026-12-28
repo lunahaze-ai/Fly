@@ -48,7 +48,7 @@ internal sealed partial class MainWindow : Window
                 if (IsActive) Later(() => row.Focus());
             }
             // For a pairing code the first button is "match", so nothing gets focus that Enter could confirm by accident.
-            else if (e.PropertyName == nameof(vm.Dialog) && vm.Dialog) Later(() => (vm.Code is null ? (Control)KeepButton : DialogLayer).Focus());
+            else if (e.PropertyName == nameof(vm.Dialog) && vm.Dialog) Later(() => (vm.Code is null ? (Control)(vm.AskShare ? ShareButton : KeepButton) : DialogLayer).Focus());
             else if (e.PropertyName == nameof(vm.ByAddress)) Later(() => AddressBox.Focus());
         };
         void Later(Action a) => Dispatcher.UIThread.Post(a, DispatcherPriority.Input);

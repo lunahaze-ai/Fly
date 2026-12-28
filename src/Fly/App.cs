@@ -126,6 +126,8 @@ internal sealed class App : ApplicationContext, IShell
     public bool AllowFirewall(AppConfig ports) => SystemSetup.AddFirewallRule();
     public void SetAutoStart(bool on) => SystemSetup.SetAutoStart(on);
     public TimeSpan Idle() => SystemSetup.Idle();
+    public void LockScreen() => SystemSetup.LockWorkStation();
+    public void StayAwake() { if (SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline) SystemSetup.StayAwake(); }
     public void Quit() => ExitThread();
 
     protected override void ExitThreadCore()

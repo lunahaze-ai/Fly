@@ -34,6 +34,10 @@ internal interface IShell
     void Quit();
     /// <summary>The part of Fly for the lock screen and UAC prompts, or null where there is none.</summary>
     IGuard? Guard => null;
+    /// <summary>Someone pressed Windows+L on the other keyboard. Nothing to do where the keys themselves work.</summary>
+    void LockScreen() { }
+    /// <summary>Starts the time until this computer goes to sleep again, unless it runs on battery.</summary>
+    void StayAwake() { }
     /// <summary>Null where Fly can't share the mouse and keyboard yet.</summary>
     IInputSystem? Input { get; }
 }
@@ -96,9 +100,12 @@ internal sealed class AppCore : IHost, IDisposable
         _node.ReceiveFailed += (t, m) => Post(() => _shell.Notify($"Couldn't receive {t}", m, OpenPanel));
         _node.ClipboardCleared += () => Post(_clip.OnCleared);
         _node.CopyStamp = () => _clip.LocalCopies;
+        _node.CopyAge = () => _clip.CopyAge;
         _node.ContentReceived += (c, stamp) => Post(() => _clip.OnContent(c, stamp));
         _side = SharedSide;
         _node.SideTold += s => Post(() => OnSide(s));
+        _node.Told += m => Post(() => OnTold(m));
+        Model.CanShareInput = _shell.Input is not null;
         if (_shell.Input is { } input)
         {
             _input = new InputLink(_node, input, Config);
@@ -197,6 +204,9 @@ internal sealed class AppCore : IHost, IDisposable
         if (_shell.PanelVisible && _node.Peer is null) FindPeers();
         if (Model.Link != Link) Refresh(); // the other computer went out of reach
         _update?.Tick();
+        _clip.Retry();
+        SendSide();
+        TellInUse();
         Model.InputStatus = _input?.Status;
         Model.InputTrouble = Link == Link.Connected ? _input?.Trouble : null;
         if (_shell.Guard is not { } guard) return;
@@ -233,11 +243,16 @@ internal sealed class AppCore : IHost, IDisposable
     /// <summary>The address of the adapter with a gateway, since that is the one the other computer can most likely use.</summary>
     private static string LocalAddress(int port)
     {
-        var all = NetworkInterface.GetAllNetworkInterfaces()
+        List<string> all;
+        try
+        {
+            all = NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)
             .Select(n => n.GetIPProperties())
             .SelectMany(p => p.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => (a.Address, Gateway: p.GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any)))))
             .OrderByDescending(x => x.Gateway).ThenByDescending(x => x.Address.ToString().StartsWith("192.168.")).Select(x => x.Address.ToString()).ToList();
+        }
+        catch (NetworkInformationException) { return "no network"; } // the adapters are just changing
         return all.Count == 0 ? "no network" : port == 52526 ? all[0] : $"{all[0]}:{port}";
     }
 
@@ -336,7 +351,7 @@ internal sealed class AppCore : IHost, IDisposable
         finally { Model.Connecting = false; }
     }
 
-    public void RemovePeer() { _node.RemovePeer(); Refresh(); FindPeers(); }
+    public void RemovePeer() { Model.AskShare = false; _node.RemovePeer(); Refresh(); FindPeers(); }
 
     public async void AllowFirewall()
     {
@@ -359,21 +374,69 @@ internal sealed class AppCore : IHost, IDisposable
     private Edge? _side; // what the other computer knows, as far as this one can tell
     private Edge? SharedSide => Config.ShareInput ? Config.PeerSide : null;
 
+    private bool _owesSide; // the other computer hasn't heard of the latest choice yet
+
     /// <summary>The user chose where the other computer is, or turned sharing on. There, this one is on the opposite side.</summary>
-    private async void TellSide()
+    private void TellSide()
     {
         if (_side == SharedSide) return;
-        if ((_side = SharedSide) is null || !_node.Online) return;
-        await _telling.WaitAsync(); // in turn, and always the latest choice
-        try { if (SharedSide is { } now) await Task.Run(() => _node.TellSideAsync(now)); }
+        _owesSide = (_side = SharedSide) is not null;
+        SendSide();
+    }
+
+    /// <summary>Now, or as soon as the other computer is in reach.</summary>
+    private async void SendSide()
+    {
+        if (!_owesSide || !_node.Online || !_telling.Wait(0)) return;
+        try
+        {
+            while (_owesSide && SharedSide is { } now) // always the latest choice
+            {
+                _owesSide = false;
+                if (await Task.Run(() => _node.TellSideAsync(now))) continue;
+                _owesSide = true;
+                return;
+            }
+        }
         finally { _telling.Release(); }
     }
+
+    private long _nextInUse;
+
+    /// <summary>While someone is at this computer, the other one shouldn't fall asleep next to them.</summary>
+    private void TellInUse()
+    {
+        long now = Environment.TickCount64;
+        if (now < _nextInUse || !Config.ShareInput || !Config.AwakeTogether || !_node.Online || _shell.Idle() > TimeSpan.FromMinutes(1)) return;
+        _nextInUse = now + 45_000;
+        _ = Task.Run(() => _node.TellAsync(Msg.InUse));
+    }
+
+    private void OnTold(Msg what)
+    {
+        if (!Config.ShareInput) return;
+        if (what == Msg.Lock) _shell.LockScreen();
+        else if (Config.AwakeTogether) _shell.StayAwake();
+    }
+
+    private long _askShareAgain;
+
+    /// <summary>Sharing was turned on at the other computer, and is off here. Nothing changes without a click here.</summary>
+    private void AskShare()
+    {
+        if (Config.ShareInput || _shell.Input is null || Model.AskShare || Environment.TickCount64 < _askShareAgain) return;
+        Model.AskShare = true;
+        if (!_shell.PanelVisible) _shell.Notify($"Share the mouse with {PeerName}?", $"It was turned on there. Click to use one mouse and keyboard for both computers.", OpenPanel);
+    }
+
+    public void SkipShare() => _askShareAgain = Environment.TickCount64 + 600_000;
 
     private void OnSide(Edge theirs)
     {
         Config.PeerSide = ScreenMap.Opposite(theirs);
-        _side = SharedSide;
+        (_side, _owesSide) = (SharedSide, false);
         _store.SaveConfig(Config);
+        AskShare();
         _input?.Apply(); // on Wayland the edge is set at the desktop
         Model.SideChanged();
     }
@@ -381,6 +444,7 @@ internal sealed class AppCore : IHost, IDisposable
     public void ConfigChanged()
     {
         _store.SaveConfig(Config);
+        if (Config.ShareInput) Model.AskShare = false;
         TellSide();
         _input?.Apply();
         if (_profile == "default") ApplyAutoStart();

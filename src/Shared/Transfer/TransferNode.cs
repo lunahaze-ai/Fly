@@ -64,6 +64,9 @@ internal sealed class TransferNode : IDisposable
     public event Action<ClipContent, int>? ContentReceived;
     /// <summary>Counts the copies made here. Called on background threads.</summary>
     public Func<int>? CopyStamp { get; set; }
+    /// <summary>Milliseconds since something was copied here. Called on background threads.</summary>
+    public Func<int>? CopyAge { get; set; }
+    private bool HasNewerCopy(int age) => age > 0 && CopyAge?.Invoke() < age;
 
     public void Start()
     {
@@ -243,6 +246,10 @@ internal sealed class TransferNode : IDisposable
                     SideTold?.Invoke((Edge)payload.Span[0]);
                     await ch.SendAsync(Msg.Pong, default, t.Token);
                     break;
+                case Msg.InUse or Msg.Lock:
+                    Told?.Invoke(type);
+                    await ch.SendAsync(Msg.Pong, default, t.Token);
+                    break;
                 case Msg.GuardSetup: // its pairing may ask here now; nobody else on the network can make the question pop up
                     Interlocked.Exchange(ref _guardUntil, Environment.TickCount64 + 120_000);
                     await ch.SendAsync(Msg.Pong, default, t.Token);
@@ -315,7 +322,8 @@ internal sealed class TransferNode : IDisposable
             _lastSeen = DateTime.UtcNow;
             Peer = now;
             if (proven && (changed || DateTime.UtcNow - p.LastSeen > TimeSpan.FromMinutes(5)))
-                _store.SavePeer(Peer = now with { LastSeen = DateTime.UtcNow });
+                try { _store.SavePeer(Peer = now with { LastSeen = DateTime.UtcNow }); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // another program looks at the file: next time
         }
         if (changed) PeerChanged?.Invoke();
     }
@@ -369,11 +377,16 @@ internal sealed class TransferNode : IDisposable
 
     /// <summary>The user of the other computer chose where this one is, seen from there.</summary>
     public event Action<Edge>? SideTold;
-    /// <summary>So that the choice has to be made on one computer only. An older version ignores it.</summary>
-    public async Task TellSideAsync(Edge side)
+    /// <summary>So that the choice has to be made on one computer only.</summary>
+    public Task<bool> TellSideAsync(Edge side) => TellAsync(Msg.Side, new[] { (byte)side });
+
+    /// <summary><see cref="Msg.InUse"/>: someone uses the other computer. <see cref="Msg.Lock"/>: they pressed Windows+L for this one.</summary>
+    public event Action<Msg>? Told;
+    /// <returns>False: it didn't get there. An older version hangs up on what it doesn't know.</returns>
+    public async Task<bool> TellAsync(Msg what, ReadOnlyMemory<byte> payload = default)
     {
-        try { await NotifyAsync(Msg.Side, new[] { (byte)side }); }
-        catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException) { }
+        try { await NotifyAsync(what, payload); return true; }
+        catch (Exception e) when (IsConnectionError(e) || e is TransferException or CryptographicException) { return false; }
     }
 
     /// <summary>A connection that carries input events until one side closes it.</summary>
@@ -433,9 +446,10 @@ internal sealed class TransferNode : IDisposable
     // ---- copied text, HTML and pictures ----
 
     /// <summary>False: it didn't arrive, because the peer is gone or runs a version before 0.5.</summary>
-    public async Task<bool> SendContentAsync(ClipContent content, CancellationToken ct)
+    public async Task<bool> SendContentAsync(ClipContent content, CancellationToken ct, int age = 0)
     {
         var (head, body) = content.Pack();
+        head = head with { Age = age };
         if (body.Length > ClipContent.Limit) throw new TransferException($"It is too large to paste on the other computer ({Format.Bytes(body.Length)}). Save it as a file and copy that.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         var lane = _sendLanes[(int)BatchKind.Clipboard];
@@ -476,7 +490,7 @@ internal sealed class TransferNode : IDisposable
             await ch.SendAsync(Msg.Pong, default, cts.Token);
             var content = ClipContent.Unpack(head, (await ch.ExpectAsync(Msg.Data, cts.Token)).Span);
             lock (_lock) cts.Token.ThrowIfCancellationRequested();
-            ContentReceived?.Invoke(content, stamp);
+            if (!HasNewerCopy(head.Age)) ContentReceived?.Invoke(content, stamp);
             await ch.SendAsync(Msg.Pong, default, cts.Token);
         }
         finally { lock (_lock) if (_clipboardReceive == cts) _clipboardReceive = null; }
@@ -515,7 +529,7 @@ internal sealed class TransferNode : IDisposable
     private async Task SendOnceAsync(SendBatch batch, Action<TransferStatus> report, CancellationToken ct)
     {
         using var ch = await OpenSessionAsync(ct);
-        await ch.SendAsync(Msg.Offer, JsonSerializer.SerializeToUtf8Bytes(batch.Offer, WireJson.Default.Offer), ct);
+        await ch.SendAsync(Msg.Offer, JsonSerializer.SerializeToUtf8Bytes(batch.Offer with { Age = batch.Age }, WireJson.Default.Offer), ct);
         var reply = JsonSerializer.Deserialize((await ch.ExpectAsync(Msg.OfferReply, ct)).Span, WireJson.Default.OfferReply)!;
         if (reply.Refused is not null) throw new TransferException(reply.Refused);
         var items = batch.Offer.Items;
@@ -592,6 +606,12 @@ internal sealed class TransferNode : IDisposable
 
     private async Task ReceiveAsync(SecureChannel ch, Identity peer, Offer offer)
     {
+        if (offer.Kind == BatchKind.Clipboard && HasNewerCopy(offer.Age))
+        {
+            await ch.SendAsync(Msg.OfferReply, JsonSerializer.SerializeToUtf8Bytes(new OfferReply("Something newer was copied there.", []), WireJson.Default.OfferReply), _stop.Token);
+            await ch.FinishAsync();
+            return;
+        }
         string title = "files";
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

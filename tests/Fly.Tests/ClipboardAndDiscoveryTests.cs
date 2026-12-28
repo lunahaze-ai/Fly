@@ -113,6 +113,26 @@ public class ContentPolicyTests
         }
     }
 
+    /// <summary>A copy that was made while the computers were apart comes later, but never over a newer one.</summary>
+    [Fact] public async Task ALateCopyDoesNotReplaceANewerOne()
+    {
+        using var p = await new Pair().Connect();
+        var got = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        p.B.ContentReceived += (c, _) => got.Enqueue(c.Text!);
+        var files = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        p.B.Received += b => files.Enqueue(b.Title);
+        int age = int.MaxValue;
+        p.B.CopyAge = () => age;
+        Assert.True(await p.A.SendContentAsync(new("late", null, null), default, 60_000));
+        age = 5_000;
+        Assert.True(await p.A.SendContentAsync(new("older", null, null), default, 60_000));
+        await Assert.ThrowsAsync<TransferException>(() => p.A.SendAsync(SendBatch.Create(BatchKind.Clipboard, [p.File("old.txt", 10)], age: 60_000), default));
+        Assert.True(await p.A.SendContentAsync(new("now", null, null), default));
+        await p.A.SendAsync(SendBatch.Create(BatchKind.Clipboard, [p.File("new.txt", 10)], age: 1_000), default);
+        Assert.Equal(["late", "now"], got);
+        Assert.Equal(["new.txt"], files);
+    }
+
     [Fact] public async Task FailsSilentlyWhenThePeerIsGone()
     {
         using var p = await new Pair().Connect();

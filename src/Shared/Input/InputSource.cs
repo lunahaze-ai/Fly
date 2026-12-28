@@ -34,6 +34,9 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
     /// <summary>It wanted to leave and couldn't, see <see cref="Blocked"/>. Called in the hook, so it must not wait.</summary>
     public event Action? Held;
 
+    /// <summary>Windows+L was pressed for the other computer. Windows doesn't take that from a program, so it has to be asked for. Called in the hook.</summary>
+    public event Action? LockAsked;
+
     /// <summary>The mouse and keyboard work on the other computer now.</summary>
     public bool Away { get; private set; }
     /// <summary>A visit was just cut short, perhaps by someone who pressed the shortcut on the other keyboard.</summary>
@@ -195,9 +198,11 @@ internal sealed class InputSource(IInputSystem system, Func<Edge> edge, Func<boo
             }
             // Still held since it brought the mouse here: its repeats don't send it back.
             if (shortcut && _remoteKeys.TryGetValue(code, out long before) && now - before < 1100) { _remoteKeys[code] = now; return true; }
+            bool again = _remoteKeys.ContainsKey(code);
             if (down) _remoteKeys[code] = now; else _remoteKeys.Remove(code);
             if (!shortcut)
             {
+                if (down && !again && KeyCode.Vk(code) == 0x4C && Held(0x5B, 0x5C, 0x5B) && !Held(0x10, 0xA0, 0xA1) && !Held(0x11, 0xA2, 0xA3) && !Held(0x12, 0xA4, 0xA5)) LockAsked?.Invoke();
                 send(new(InputKind.Key, code, down ? 1 : 0));
                 return true;
             }

@@ -67,6 +67,7 @@ internal sealed class InputLink : IDisposable
         Source = new InputSource(system, () => config.PeerSide, () => _connected && !Target!.Active, Push, StopHere, How);
         Target = new InputTarget(system, () => Source.Away || Source.JustBack || !config.ShareInput, Source.Holds, How);
         Source.Held += () => Tell(InputNotice.AdministratorHere);
+        Source.LockAsked += () => _ = Task.Run(() => node.TellAsync(Msg.Lock));
         Target.Dropped += () => Tell(InputNotice.CantType);
         Target.LockedOut += () => Tell(InputNotice.LockedHere);
         system.Interrupted += Interrupt;

@@ -58,7 +58,7 @@ If you used version 0.1 (then called FlickFile), quit it first. Fly takes over i
 <details>
 <summary><b>📋 Everyday use</b></summary>
 
-- **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Files you cut (Ctrl+X) are never sent.
+- **Copy and paste:** press Ctrl+C on one computer and Ctrl+V on the other. Fly asks before it sends copies above 100 MB (you can change this in Settings). Files you cut (Ctrl+X) are never sent. If the other computer is off or asleep, what you copied follows once it is back within 15 minutes, unless something newer was copied there. Copies that a password manager marked as secret don't follow later.
 - **Text and pictures:** text, HTML and pictures up to 15 MB are sent as soon as you copy them. Both computers need version 0.5 or later. Copy while the other computer is in reach; an earlier copy isn't sent later. To stop sharing, turn off **Share the clipboard**.
 - **Drag files (Windows):** drop them on the thin line at the screen edge or on the panel, and they go to the other computer's Fly folder. Existing files are never overwritten.
 - **After an interruption:** click the notification, or send the same files again. The transfer continues where it stopped.
@@ -83,7 +83,7 @@ Fly stays quiet: small copies arrive without any message, and notifications make
 Fly can move the mouse and keyboard to the other computer, as Deskflow does. It is off until you turn it on.
 
 1. Stop Deskflow on both computers. Fly doesn't share the mouse while Deskflow runs. On Windows, Deskflow is a service that starts again with Windows, so closing its window isn't enough. In PowerShell as administrator: `Stop-Service Deskflow; Set-Service Deskflow -StartupType Manual`.
-2. In Settings on both computers, turn on **Share mouse and keyboard**. On one of them, choose where the other computer is; that one follows by itself.
+2. Click the Fly icon on one computer and turn on **Share mouse and keyboard**. The other one asks whether it may: choose **Share** there. In Settings, under **Mouse and keyboard**, choose where the other computer is; that one follows by itself, also later if it was off.
 3. Move the pointer over that edge of the screen. Ctrl+Alt+Backspace takes it over without touching the edge, and on either keyboard brings it back.
 
 The pointer doesn't leave by accident:
@@ -104,6 +104,10 @@ It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can 
 - **Bloom:** a blossom of five petals opens.
 
 **Effect size** makes it smaller or larger. Linux desktops that can't show see-through windows show a plain ring instead.
+
+**Windows+L** locks the computer that the mouse is on, if that is a Windows computer.
+
+**Stay awake together:** while you use one computer, the other one doesn't go to sleep, so the mouse can always cross. This works between Windows computers and not on battery. The screen still turns off and locks as usual. You can turn it off in Settings.
 
 The paired computer can then type and click on this one. If the connection drops, held keys are released within about two seconds and the mouse comes back. It also comes back when the computer you sit at is locked or shows a UAC prompt, and when either one goes to sleep. Point at the line below **Share mouse and keyboard** in Settings to see how long a round trip takes.
 

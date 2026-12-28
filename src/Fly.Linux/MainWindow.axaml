@@ -64,6 +64,7 @@
                     <!-- Paired -->
                     <StackPanel Margin="0,0,0,8" IsVisible="{Binding Paired}">
                         <DockPanel Margin="16,0,8,0" ToolTip.Tip="Ctrl+C here, Ctrl+V on the other computer"><ToggleSwitch IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="Share the clipboard" /><TextBlock Text="Share the clipboard" VerticalAlignment="Center" /></DockPanel>
+                        <DockPanel Margin="16,0,8,0" IsVisible="{Binding CanShareInput}" ToolTip.Tip="Move the pointer over the screen edge to use the other computer. It can use this one, too."><ToggleSwitch IsChecked="{Binding ShareInput}" AutomationProperties.Name="Share mouse and keyboard" /><TextBlock Text="Share mouse and keyboard" VerticalAlignment="Center" /></DockPanel>
                         <TextBlock Classes="caption" Text="{Binding InputTrouble, StringFormat='Mouse and keyboard: {0}'}" Margin="16,2,16,6" IsVisible="{Binding InputTrouble, Converter={StaticResource Show}}" AutomationProperties.LiveSetting="Polite" />
                         <DockPanel Margin="16,6,8,4" IsVisible="{Binding PendingTitle, Converter={StaticResource Show}}">
                             <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding DismissPending}" AutomationProperties.Name="Don't send the large copy"><Path Classes="icon" Data="{StaticResource Close}" /></Button>
@@ -164,6 +165,11 @@
                     <TextBlock Classes="caption" Text="Does the other screen show the same code?" Margin="0,2,0,0" />
                     <TextBlock Text="{Binding CodeText}" AutomationProperties.Name="{Binding CodeSpoken}" AutomationProperties.LiveSetting="Assertive" FontSize="28" FontWeight="SemiBold" TextAlignment="Center" Margin="0,14" />
                     <UniformGrid Rows="1" ColumnSpacing="8"><Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="{Binding CodeYes}" Command="{Binding CodesMatch}" /><Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="No" Command="{Binding CodesDiffer}" AutomationProperties.Name="No, the codes differ" /></UniformGrid>
+                </StackPanel>
+                <StackPanel IsVisible="{Binding AskShare}">
+                    <TextBlock Classes="strong"><Run Text="Share the mouse with " /><Run Text="{Binding Peer, Mode=OneWay}" /><Run Text="?" /></TextBlock>
+                    <TextBlock Classes="caption" Text="It was turned on there. One mouse and keyboard then work on both computers: move the pointer over the edge of the screen." Margin="0,4,0,16" />
+                    <UniformGrid Rows="1" ColumnSpacing="8"><Button x:Name="ShareButton" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Share" Command="{Binding AllowShare}" AutomationProperties.Name="Share mouse and keyboard" /><Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Not now" Command="{Binding CloseDialog}" /></UniformGrid>
                 </StackPanel>
                 <StackPanel IsVisible="{Binding ConfirmRemove}">
                     <TextBlock Classes="strong"><Run Text="Unpair " /><Run Text="{Binding Peer, Mode=OneWay}" /><Run Text="?" /></TextBlock>

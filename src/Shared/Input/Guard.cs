@@ -77,6 +77,7 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
     public async Task RunAsync(CancellationToken ct)
     {
         int wait = 0;
+        string? said = null;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -84,7 +85,12 @@ internal sealed class GuardLink(GuardPeer peer, IInputSystem system, InputTarget
                 if (Allowed() && address() is { } to && await ServeAsync(to, ct)) wait = 0;
             }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
-            catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException) { Guard.Log($"{e.GetType().Name}{(e is SocketException x ? $" {x.SocketErrorCode}" : "")}"); }
+            catch (Exception e) when (e is TransferException or SocketException or IOException or OperationCanceledException or CryptographicException or ObjectDisposedException)
+            {
+                var what = $"{e.GetType().Name}{(e is SocketException x ? $" {x.SocketErrorCode}" : "")}";
+                if (Connected) said = null;
+                if (what != said) Guard.Log(said = what); // the other computer may be off all night
+            }
             finally { if (Connected) wait = 0; Connected = false; }
             wait = Math.Min(wait + 2000, 15_000);
             try { await _wake.WaitAsync(wait, ct); } catch (OperationCanceledException) { return; }
