@@ -19,6 +19,7 @@ internal sealed partial class App : Application, IShell
     private Desktop _desktop = null!;
     private TrayIcon _tray = null!;
     private MainWindow? _window;
+    public IPointers? Pointers { get; private set; }
     private (Link, string, bool, bool) _menuShows;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -36,13 +37,14 @@ internal sealed partial class App : Application, IShell
     {
         var profile = Program.Profile;
         _desktop = new Desktop(Post);
+        if (profile == "default") Pointers = PointerTheme.Open(AppCore.SettingsFolder(profile));
         _core = new AppCore(this, profile, new FileKeyStore(Path.Combine(AppCore.SettingsFolder(profile), "keys")), new X11Clipboard(), Program.TestFeed);
         _tray = new TrayIcon { ToolTipText = "Fly", Menu = [], IsVisible = true };
         _tray.Clicked += (_, _) => { if (PanelVisible) HidePanel(); else _core.OpenPanel(); };
         TrayIcon.SetIcons(this, [_tray]);
         _refresh.Tick += (_, _) => _core.Tick();
         _refresh.Start();
-        life.Exit += (_, _) => { _refresh.Stop(); _core.Dispose(); _desktop.Dispose(); };
+        life.Exit += (_, _) => { _refresh.Stop(); Pointers?.Dispose(); _core.Dispose(); _desktop.Dispose(); };
         _core.Start(Program.Background);
         _ = Task.Run(async () =>
         {

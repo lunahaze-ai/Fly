@@ -38,8 +38,19 @@ internal interface IShell
     void LockScreen() { }
     /// <summary>Starts the time until this computer goes to sleep again, unless it runs on battery.</summary>
     void StayAwake() { }
+    /// <summary>Null where Fly can't change how the pointer looks.</summary>
+    IPointers? Pointers => null;
     /// <summary>Null where Fly can't share the mouse and keyboard yet.</summary>
     IInputSystem? Input { get; }
+}
+
+/// <summary>Changes how the pointer looks, for all programs. The user's own comes back with <see cref="PointerStyle.Standard"/> and at the end.</summary>
+internal interface IPointers : IDisposable
+{
+    /// <summary>Doesn't wait.</summary>
+    void Use(PointerStyle style);
+    /// <summary>The system may have put back its own.</summary>
+    void Again();
 }
 
 /// <summary>Installs and watches the <see cref="Fly.Guard"/> of this computer.</summary>
@@ -107,6 +118,7 @@ internal sealed class AppCore : IHost, IDisposable
         _node.SideTold += s => Post(() => OnSide(s));
         _node.Told += m => Post(() => OnTold(m));
         Model.CanShareInput = _shell.Input is not null;
+        Model.CanChangePointer = _shell.Pointers is not null;
         if (_shell.Input is { } input)
         {
             _input = new InputLink(_node, input, Config);
@@ -141,6 +153,7 @@ internal sealed class AppCore : IHost, IDisposable
             Model.AskFirewall = _shell.FirewallMatters && !string.Equals(Config.FirewallAskedFor, Platform.Program, StringComparison.OrdinalIgnoreCase);
             ApplyAutoStart();
         }
+        _shell.Pointers?.Use(Config.Pointer);
         _shell.ApplyLook();
         Refresh();
         _ = Task.Run(() => ReceiveBatch.CleanStale(Config.ReceiveFolder, TimeSpan.FromDays(7)));
@@ -449,6 +462,7 @@ internal sealed class AppCore : IHost, IDisposable
         TellSide();
         _input?.Apply();
         if (_profile == "default") ApplyAutoStart();
+        _shell.Pointers?.Use(Config.Pointer);
         _shell.ApplyLook();
         Refresh();
     }

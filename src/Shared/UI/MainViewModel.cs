@@ -302,6 +302,10 @@ internal sealed class MainViewModel : Observable
     public bool HasEffect => _config.ArrivalRing != RingSize.Off;
     /// <summary>Small, medium, large. Kept while the effect is off.</summary>
     public int EffectSize { get => (int)_size - 1; set { if (value >= 0 && value != EffectSize) { _size = (RingSize)(value + 1); if (HasEffect) _config.ArrivalRing = _size; Save(); } } }
+    public IReadOnlyList<string> Pointers { get; } = Enum.GetNames<PointerStyle>();
+    /// <summary>How the pointer looks. The first is the system's own.</summary>
+    public int Pointer { get => (int)_config.Pointer; set { if (value >= 0 && value != Pointer) { _config.Pointer = (PointerStyle)value; Save(); } } }
+    public bool CanChangePointer { get; set; }
     /// <summary>One line for the user, and below it the measured delay, which only shows when they point at it.</summary>
     public string? InputStatus { get; set => Set(ref field, value, also: nameof(InputLine)); }
     public string? InputLine => InputStatus?.Split('\n')[0];

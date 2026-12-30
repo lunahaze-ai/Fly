@@ -110,6 +110,16 @@ It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can 
 
 **Effect size** makes it smaller or larger. Linux desktops that can't show see-through windows show a plain ring instead.
 
+**Pointer** in Settings, under **Mouse and keyboard**, changes how the pointer itself looks on that computer, in all programs. Each style has every shape: arrow, hand, text, resizing, busy and so on.
+
+- **Onyx:** black with a fine white rim.
+- **Pearl:** white and full, with a soft shadow.
+- **Glass:** clear with a bright edge.
+- **Ember:** amber, coral and magenta.
+- **Halo:** a ring around a point, without an arrow. The point is what clicks.
+
+It keeps the pointer size you chose in Windows. Your own pointers come back when you choose **Standard** or quit Fly; on Windows nothing is written into your settings, and in high contrast they stay as they are. A program that draws its own pointer, such as a game, still does. On Linux this needs GNOME, and programs that are already open may follow only after they start again.
+
 **Windows+L** locks the computer that the mouse is on, if that is a Windows computer.
 
 **Stay awake together:** while you use one computer, the other one doesn't go to sleep, so the mouse can always cross. This works between Windows computers and not on battery. The screen still turns off and locks as usual. You can turn it off in Settings.

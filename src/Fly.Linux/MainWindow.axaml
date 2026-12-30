@@ -129,6 +129,10 @@
                                     <DockPanel Classes="row" ToolTip.Tip="Shows for a moment around the pointer when it comes to this computer."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Effects}" SelectedIndex="{Binding Effect}" AutomationProperties.Name="What shows where the pointer arrives" /><TextBlock Text="Arrival effect" /></DockPanel>
                                     <DockPanel Classes="row" IsVisible="{Binding HasEffect}"><ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding EffectSize}" AutomationProperties.Name="Size of the arrival effect"><ComboBoxItem Content="Small" /><ComboBoxItem Content="Medium" /><ComboBoxItem Content="Large" /></ComboBox><TextBlock Text="Effect size" /></DockPanel>
                                 </StackPanel>
+                                <StackPanel IsVisible="{Binding CanChangePointer}">
+                                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,6" />
+                                    <DockPanel Classes="row" ToolTip.Tip="How the pointer looks on this computer, in all programs. Your own comes back when you choose Standard or quit Fly."><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Pointers}" SelectedIndex="{Binding Pointer}" AutomationProperties.Name="How the pointer looks" /><TextBlock Text="Pointer" /></DockPanel>
+                                </StackPanel>
                             </StackPanel>
                             <StackPanel Margin="16,0" IsVisible="{Binding Page, Converter={StaticResource Show}, ConverterParameter=3}">
                                 <DockPanel Classes="row" IsEnabled="{Binding ClipboardSync}"><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding LimitNames}" SelectedIndex="{Binding Limit}" AutomationProperties.Name="Ask before copies larger than" /><TextBlock Text="Ask before copies over" /></DockPanel>

@@ -34,7 +34,7 @@ public class WindowTests
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 4; m.UpdateText = "0.4.0 installs when you're away"; m.UpdateButton = "Install now"; yield return ("8-start", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 3; yield return ("8-files", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; yield return ("8-mouse-off", m);
-        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; yield return ("8-input", m);
+        m = Model(config: new() { ReceiveFolder = @"C:\Users\me\Fly", ShareInput = true }); m.SetLink(Link.Connected, "LAPTOP-B"); m.Page = 2; m.InputStatus = "Ready. Ctrl+Alt+Backspace brings the mouse back.\nRound trip: 3.1 ms, 95% under 6.4 ms, worst 21 ms"; m.GuardText = "LAPTOP-B can't type there yet"; m.GuardButton = "Set up"; m.CanChangePointer = true; m.Pointer = (int)PointerStyle.Ember; yield return ("8-input", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskShare = true; yield return ("9-share", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.AskAccess = true; yield return ("9-access", m);
         m = Model(); m.SetLink(Link.Connected, "LAPTOP-B"); m.ShowCode(new("LAPTOP-B", "847291", default, true)); yield return ("9-guard", m);
@@ -196,6 +196,9 @@ public class WindowTests
         m.EffectSize = 2; m.Effect = 5; Assert.Equal((RingSize.Large, Effect.Comet), (c.ArrivalRing, c.ArrivalEffect));
         m.Effect = 0; Assert.Equal((RingSize.Off, false, 2), (c.ArrivalRing, m.HasEffect, m.EffectSize)); m.EffectSize = 0; Assert.Equal(RingSize.Off, c.ArrivalRing);
         m.Effect = 1; Assert.Equal((RingSize.Small, Effect.Ripple), (c.ArrivalRing, c.ArrivalEffect));
+
+        Assert.Equal(["Standard", "Onyx", "Pearl", "Glass", "Ember", "Halo"], m.Pointers);
+        m.Pointer = 4; m.Pointer = -1; Assert.Equal((PointerStyle.Ember, 4), (c.Pointer, m.Pointer));
 
         // Only setup keeps the panel open when the user clicks elsewhere.
         Assert.True(m.Stays); m.SetLink(Link.Connected, "B"); Assert.False(m.Stays);
