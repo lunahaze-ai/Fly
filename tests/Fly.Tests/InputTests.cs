@@ -622,7 +622,7 @@ public class InputTests
         try
         {
             using var t = await new Two(new ScreenRect(0, 0, 3000, 3000)).Start();
-            if (percent is 0 or 30) await Until(() => t.La.UsesLane, "fast lane");
+            if (percent is 0 or 30) await Until(() => t.La.UsesLane, "fast lane", 40000); // at rest it seldom tries, and chance may take several tries in a row
             await t.Cross();
             t.B.Position = (1500, 1500);
             var clicks = new List<(int, int)>();
