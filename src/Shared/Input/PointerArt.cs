@@ -15,6 +15,16 @@ internal enum PointerStyle
     Ember,
     /// <summary>A ring around a point, without an arrow.</summary>
     Halo,
+    /// <summary>One fine line in wine red, with a breath of frost inside.</summary>
+    Contour,
+    /// <summary>Folded paper in petrol: one side in the light, one in the shade.</summary>
+    Fold,
+    /// <summary>An open arrow in cobalt: two strokes that meet.</summary>
+    Vertex,
+    /// <summary>A drop of liquid champagne gold.</summary>
+    Aurum,
+    /// <summary>Deep plum, with light on its edge alone.</summary>
+    Eclipse,
 }
 
 /// <summary>What the pointer says. A style draws all of them, so that nothing changes its look on the way.</summary>
@@ -29,14 +39,15 @@ internal static class PointerArt
 
     private readonly record struct Point(double X, double Y);
     /// <summary>Two forms: the pointer itself, and a paler one below it. Distances to their edges, negative inside.</summary>
-    private readonly record struct Form(double Main, double Pale = 99, double Detail = 99);
+    /// <param name="Side">Which side of the fold: negative is in the light.</param>
+    private readonly record struct Form(double Main, double Pale = 99, double Detail = 99, double Side = 0);
 
     /// <summary>The place that clicks.</summary>
     public static (double X, double Y) Hot(PointerStyle style, PointerShape shape) => shape switch
     {
         PointerShape.Arrow or PointerShape.Help or PointerShape.Working when style != PointerStyle.Halo => style switch
         {
-            PointerStyle.Pearl => (5.4, 4.8), PointerStyle.Glass => (5.6, 4.2), _ => (4.8, 3.8),
+            PointerStyle.Pearl => (5.4, 4.8), PointerStyle.Glass => (5.6, 4.2), PointerStyle.Contour => (5.6, 4.6), PointerStyle.Vertex => (5.4, 4.6), PointerStyle.Aurum => (5.4, 4), PointerStyle.Eclipse => (5.4, 4), _ => (4.8, 3.8),
         },
         PointerShape.Hand when style != PointerStyle.Halo => (13, 4.5),
         PointerShape.Up => (16, 4),
@@ -55,7 +66,14 @@ internal static class PointerArt
                 double px = (x + 0.5) / unit, py = (y + 0.5) / unit;
                 var form = Outline(style, shape, px, py, turn);
                 var below = Outline(style, shape, px, py - 1.3, turn); // the shadow falls a little down
-                to[y * side + x] = Paint(style, form, Math.Min(below.Main, below.Pale), px, py, unit).Pixel();
+                double nx = 0, ny = 0; // where the edge is: the direction that the surface leans to
+                if (style >= PointerStyle.Aurum && form.Main < 4)
+                {
+                    const double E = 0.35; // wide enough to round the ridges off
+                    nx = (Outline(style, shape, px + E, py, turn).Main - Outline(style, shape, px - E, py, turn).Main) / (2 * E);
+                    ny = (Outline(style, shape, px, py + E, turn).Main - Outline(style, shape, px, py - E, turn).Main) / (2 * E);
+                }
+                to[y * side + x] = Paint(style, form, Math.Min(below.Main, below.Pale), px, py, nx, ny, unit).Pixel();
             }
         return to;
     }
@@ -67,6 +85,9 @@ internal static class PointerArt
     private static readonly Point[] Full = [new(7, 6.8), new(8.4, 21), new(12.4, 18), new(18.2, 15.2)];
     private static readonly Point[] Clear = [new(6.5, 5.4), new(6.5, 22.4), new(10.9, 16), new(18.3, 17.2)];
     private static readonly Point[] Swift = [new(5.9, 4.8), new(6.2, 22.8), new(11, 17.8), new(17.9, 18.2)];
+    private static readonly Point[] Fine = [new(6.2, 5.6), new(6.2, 22.2), new(10.6, 17.2), new(17.6, 17)];
+    private static readonly Point[] Paper = [new(5.6, 4.4), new(5.6, 23.4), new(10.6, 16.6), new(19, 17.8)];
+    private static readonly Point[] Night = [new(6.4, 5.6), new(6.4, 22.4), new(10.2, 14.6), new(18.2, 17.4)];
     private static readonly Point[] Ahead = [new(16, 6), new(9.6, 22), new(16, 18.4), new(22.4, 22)];
     private static readonly Point[] Head = [new(16, 5.4), new(12.6, 9.4), new(19.4, 9.4)];
 
@@ -75,6 +96,11 @@ internal static class PointerArt
         PointerStyle.Pearl => Polygon(Full, x, y) - 2.2,
         PointerStyle.Glass => Polygon(Clear, x, y) - 1.7,
         PointerStyle.Ember => Polygon(Swift, x, y) - 1,
+        PointerStyle.Contour => Polygon(Fine, x, y) - 1.3,
+        PointerStyle.Fold => Polygon(Paper, x, y) - 0.5,
+        PointerStyle.Vertex => Math.Min(Line(x, y, 6.3, 5.7, 6.3, 20.5), Line(x, y, 6.3, 5.7, 16.8, 16.2)) - 1.5,
+        PointerStyle.Aurum => Drop(x, y),
+        PointerStyle.Eclipse => Polygon(Night, x, y) - 1.4,
         _ => Polygon(Slim, x, y) - 1.2,
     };
 
@@ -85,38 +111,52 @@ internal static class PointerArt
         const double Slope = 0.70710678;
         switch (shape)
         {
-            case PointerShape.Arrow: return halo ? new(Math.Min(dot, Math.Abs(far - 8) - 0.75), far - 8) : new(Arrow(style, x, y));
+            case PointerShape.Arrow: return halo ? new(Math.Min(dot, Math.Abs(far - 8) - 0.75), far - 8) : new(Arrow(style, x, y), Side: Lee(x, y));
             case PointerShape.Hand: return halo ? new(Math.Min(far - 3, Math.Abs(far - 10) - 0.9), far - 10) : Hand(x, y);
             case PointerShape.Text:
                 double ty = Math.Abs(dy), tx = Math.Abs(dx);
-                return new(Math.Min(Line(tx, ty, 0, 0, 0, 8), Line(tx, ty, 0, 8, 2.7, 9.4)) - 0.8);
+                return new(Math.Min(Line(tx, ty, 0, 0, 0, 8), Line(tx, ty, 0, 8, 2.7, 9.4)) - 0.8, Side: 1);
             case PointerShape.Cross:
                 double cx = Math.Abs(dx), cy = Math.Abs(dy);
-                return halo ? new(Math.Min(far - 1.3, Math.Min(Line(cx, cy, 5, 0, 10, 0), Line(cx, cy, 0, 5, 0, 10)) - 0.75)) : new(Math.Min(Line(cx, cy, 0, 0, 9.5, 0), Line(cx, cy, 0, 0, 0, 9.5)) - 0.8);
-            case PointerShape.Up: return new(Polygon(Ahead, x, y) - 1.2);
+                return halo ? new(Math.Min(far - 1.3, Math.Min(Line(cx, cy, 5, 0, 10, 0), Line(cx, cy, 0, 5, 0, 10)) - 0.75)) : new(Math.Min(Line(cx, cy, 0, 0, 9.5, 0), Line(cx, cy, 0, 0, 0, 9.5)) - 0.8, Side: 1);
+            case PointerShape.Up when style == PointerStyle.Vertex: return new(Math.Min(Line(Math.Abs(dx), y, 0, 6, 6, 12), Line(x, y, 16, 6, 16, 24)) - 1.2);
+            case PointerShape.Up: return new(Polygon(Ahead, x, y) - 1.2, Side: dx);
             case PointerShape.Across: return Stretch(dy, dx);
             case PointerShape.Upright: return Stretch(dx, dy);
             case PointerShape.Falling: return Stretch((dx - dy) * Slope, (dx + dy) * Slope);
             case PointerShape.Rising: return Stretch((dx + dy) * Slope, (dx - dy) * Slope);
-            case PointerShape.Everywhere: return new(Math.Min(Stretch(dx, dy).Main, Stretch(dy, dx).Main));
+            case PointerShape.Everywhere: return Stretch(dx, dy) is var u && Stretch(dy, dx) is var v && u.Main < v.Main ? u : v;
             case PointerShape.Forbidden:
                 double off = Math.Abs((dx - dy) * Slope), way = Math.Abs((dx + dy) * Slope);
-                return new(Math.Min(Math.Abs(far - 8) - 1.25, Math.Max(off - 1.25, way - 8)));
+                return new(Math.Min(Math.Abs(far - 8) - 1.25, Math.Max(off - 1.25, way - 8)), Side: 1);
             case PointerShape.Help:
                 if (halo) return new(Math.Min(Math.Abs(far - 10) - 0.75, Question(x, y, 16, 14.2)), far - 10);
-                return new(Math.Min(Arrow(style, x, y), Question(x, y, 24.6, 20.4)));
-            case PointerShape.Wait: return new(Arc(dx, dy, 8, turn) - 1.3, Math.Abs(far - 8) - 1.3);
+                return new(Math.Min(Arrow(style, x, y), Question(x, y, 24.6, 20.4)), Side: x > 19.5 ? 1 : Lee(x, y));
+            case PointerShape.Wait: return new(Arc(dx, dy, 8, turn) - 1.3, Math.Abs(far - 8) - 1.3, Side: 1);
             default:
                 if (halo) return new(Math.Min(dot, Arc(dx, dy, 8, turn) - 0.95), Math.Abs(far - 8) - 0.95);
                 double wx = x - 24, wy = y - 23.5, w = Math.Sqrt(wx * wx + wy * wy);
-                return new(Math.Min(Arrow(style, x, y), Arc(wx, wy, 4, turn) - 1), Math.Abs(w - 4) - 1);
+                return new(Math.Min(Arrow(style, x, y), Arc(wx, wy, 4, turn) - 1), Math.Abs(w - 4) - 1, Side: w < 6 ? 1 : Lee(x, y));
         }
 
         Form Stretch(double across, double along)
         {
             along = 16 - Math.Abs(along); across += 16;
-            return halo ? new(Math.Min(dot, Polygon(Head, across, along) - 1)) : new(Math.Min(Polygon(Head, across, along) - 1, Line(across, along, 16, 9, 16, 16) - 0.9));
+            if (style == PointerStyle.Vertex) return new(Math.Min(far - 1.6, Line(Math.Abs(across - 16), along, 0, 5.8, 3.8, 9.6) - 1.2));
+            return halo ? new(Math.Min(dot, Polygon(Head, across, along) - 1)) : new(Math.Min(Polygon(Head, across, along) - 1, Line(across, along, 16, 9, 16, 16) - 0.9), Side: across - 16);
         }
+    }
+
+    /// <summary>The side of the line from the tip to the notch of <see cref="Paper"/>.</summary>
+    private static double Lee(double x, double y) => (x - 5.6) * 0.925 - (y - 4.4) * 0.379;
+
+    /// <summary>Round below, and with straight sides up to its tip.</summary>
+    private static double Drop(double x, double y)
+    {
+        const double Big = 5.5, Tip = 0.9, Long = 12.6, B = (Big - Tip) / Long;
+        double a = Math.Sqrt(1 - B * B), ux = -0.3746, uy = -0.9272, dx = x - 10.7, dy = y - 16.8; // u: from the round end to the tip
+        double along = dx * ux + dy * uy, across = Math.Abs(dx * uy - dy * ux), k = along * a - across * B;
+        return k < 0 ? Far(across, along) - Big : k > a * Long ? Far(across, along - Long) - Tip : across * a + along * B - Big;
     }
 
     private static Form Hand(double x, double y)
@@ -125,7 +165,7 @@ internal static class PointerArt
         double a = Math.Abs(x - 18) - 2.6, b = Math.Abs(y - 21) - 1.4, p = Math.Max(a, 0), q = Math.Max(b, 0);
         double palm = Math.Sqrt(p * p + q * q) + Math.Min(Math.Max(a, b), 0) - 4.3, thumb = Line(x, y, 8.6, 17.4, 13.6, 22.4) - 1.8;
         double folds = Math.Min(Line(x, y, 14.8, 13.8, 14.8, 17.4), Math.Min(Line(x, y, 18.35, 14.2, 18.35, 17.4), Line(x, y, 21.8, 15.2, 21.8, 17.4))) - 0.3;
-        return new(Soft(Soft(fingers, palm), thumb), Detail: folds);
+        return new(Soft(Soft(fingers, palm), thumb), Detail: folds, Side: -1);
         static double Soft(double a, double b) { double h = Math.Max(1.2 - Math.Abs(a - b), 0) / 1.2; return Math.Min(a, b) - h * h * 0.3; }
     }
 
@@ -175,10 +215,11 @@ internal static class PointerArt
         public uint Pixel() => (uint)(A * 255 + 0.5) << 24 | (uint)(R + 0.5) << 16 | (uint)(G + 0.5) << 8 | (uint)(B + 0.5);
     }
 
-    private static Paint4 Paint(PointerStyle style, Form f, double below, double x, double y, double unit)
+    private static Paint4 Paint(PointerStyle style, Form f, double below, double x, double y, double nx, double ny, double unit)
     {
         double In(double off) => Math.Clamp(0.5 - off * unit, 0, 1); // how much of the pixel is inside
         double Shade(double soft) { double k = Math.Clamp((soft - below) / (2 * soft), 0, 1); return k * k * (3 - 2 * k); }
+        static double Smooth(double k) { k = Math.Clamp(k, 0, 1); return k * k * (3 - 2 * k); }
         double down = Math.Clamp((y - 4) / 20, 0, 1), slant = Math.Clamp((x + y - 9) / 28, 0, 1), d = f.Main;
         double fold = In(f.Detail) * In(d + 0.4);
         switch (style)
@@ -205,6 +246,38 @@ internal static class PointerArt
             {
                 int colour = slant < 0.45 ? Mix(0xFFB340, 0xFF5A3C, slant / 0.45) : Mix(0xFF5A3C, 0xC4186F, (slant - 0.45) / 0.55);
                 return Paint4.Of(0xFFFFFF, 0.9 * fold).Over(Paint4.Of(colour, In(d))).Over(Paint4.Of(0xFFFFFF, In(d - 1.05))).Over(Track(0xFFFFFF, 0.55)).Over(Paint4.Of(0x3A0A24, 0.4 * Shade(2.8)));
+            }
+            case PointerStyle.Contour:
+            {
+                double line = Math.Max(In(d) * (1 - In(d + 1.15)), 0.8 * In(f.Detail - 0.1) * In(d + 0.4));
+                return Paint4.Of(Mix(0x9C2348, 0x6B1230, down), line).Over(Paint4.Of(0xFFFFFF, 0.95 * In(d - 0.9) * (1 - In(d)))).Over(Paint4.Of(0xFFE9EE, 0.78 * In(d + 0.6))).Over(Track(0xFFFFFF, 0.5)).Over(Paint4.Of(0x2A0713, 0.34 * Shade(2.4) * (1 - In(d + 0.4))));
+            }
+            case PointerStyle.Fold:
+            {
+                double lee = Math.Clamp(0.5 + f.Side * unit, 0, 1);
+                var body = Paint4.Of(Mix(Mix(0xD9F3F0, 0x8FD0CB, down), Mix(0x1F7F80, 0x07403F, slant), lee), In(d));
+                return Paint4.Of(0x07403F, 0.85 * fold).Over(body).Over(Paint4.Of(0x063433, 0.9 * In(d - 0.6))).Over(Paint4.Of(0xFFFFFF, 0.95 * In(d - 1.25))).Over(Track(0xFFFFFF, 0.5)).Over(Paint4.Of(0, 0.36 * Shade(2.8)));
+            }
+            case PointerStyle.Vertex:
+                return Paint4.Of(0xFFFFFF, 0.9 * fold).Over(Paint4.Of(Mix(0x3D6BFF, 0x1B3FCB, down), In(d))).Over(Paint4.Of(0xFFFFFF, In(d - 0.95))).Over(Track(0xFFFFFF, 0.5)).Over(Paint4.Of(0x0A1645, 0.4 * Shade(2.8)));
+            case PointerStyle.Aurum:
+            {
+                double tone;
+                if (d == Drop(x, y)) // a round mirror sees the sky, the horizon and the ground
+                {
+                    double bend = Math.Clamp(1 + d / 4.6, 0, 1), up = -(ny * 0.95 + nx * 0.25) * bend;
+                    tone = up > 0.05 ? 0.86 + 0.14 * Math.Min(1, up * 2) : up > -0.42 ? 0.86 - 0.8 * Smooth((0.05 - up) / 0.36) : 0.06 + 0.86 * Smooth((-0.42 - up) / 0.42);
+                }
+                else tone = 0.96 - 0.3 * down - 0.22 * (nx * 0.5 + ny * 0.85) * Math.Clamp(1 + d / 1.3, 0, 1); // small shapes would only flicker with it
+                tone = Math.Clamp(tone, 0, 1);
+                int gold = tone < 0.6 ? Mix(0x47330F, 0xCDA24A, tone / 0.6) : Mix(0xCDA24A, 0xFFF9E3, (tone - 0.6) / 0.4);
+                return Paint4.Of(0x47330F, 0.8 * fold).Over(Paint4.Of(gold, In(d))).Over(Paint4.Of(0x38280B, 0.88 * In(d - 0.6))).Over(Track(0xFFFFFF, 0.5)).Over(Paint4.Of(0, 0.4 * Shade(3)));
+            }
+            case PointerStyle.Eclipse:
+            {
+                double facing = Math.Clamp(0.5 - 0.5 * (nx * 0.57 + ny * 0.82), 0, 1), lit = 0.55 + 0.45 * facing * facing;
+                double line = f.Side == 1 ? In(d + 0.1) : In(d) * (1 - In(d + 0.45 + 0.45 * facing)) /* thin shapes are all light */, glow = Math.Exp(-Math.Max(d - 0.7, 0) / 1.6) * (1 - In(d - 0.7)) * Smooth((3.8 - d) / 2.6) * Smooth(Math.Min(Math.Min(x, y), 32 - Math.Max(x, y)) / 2); // ends before the picture does
+                return Paint4.Of(0xE9DBFF, Math.Max(line * lit, 0.75 * fold)).Over(Paint4.Of(Mix(0x46215F, 0x1C0B2B, down), In(d - 0.75))).Over(Paint4.Of(0xC9A6FF, 0.75 * glow * lit)).Over(Track(0xFFFFFF, 0.4)).Over(Paint4.Of(0, 0.42 * Shade(3)));
             }
             default:
             {

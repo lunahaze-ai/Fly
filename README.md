@@ -117,6 +117,11 @@ It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can 
 - **Glass:** clear with a bright edge.
 - **Ember:** amber, coral and magenta.
 - **Halo:** a ring around a point, without an arrow. The point is what clicks.
+- **Contour:** one fine line in wine red, with a breath of frost inside.
+- **Fold:** folded paper in petrol, one side in the light and one in the shade.
+- **Vertex:** an open arrow in cobalt blue, two strokes that meet.
+- **Aurum:** a drop of liquid champagne gold.
+- **Eclipse:** deep plum, with light on its edge alone.
 
 It keeps the pointer size you chose in Windows. Your own pointers come back when you choose **Standard** or quit Fly; on Windows nothing is written into your settings, and in high contrast they stay as they are. A program that draws its own pointer, such as a game, still does. On Linux this needs GNOME, and programs that are already open may follow only after they start again.
 

@@ -197,7 +197,7 @@ public class WindowTests
         m.Effect = 0; Assert.Equal((RingSize.Off, false, 2), (c.ArrivalRing, m.HasEffect, m.EffectSize)); m.EffectSize = 0; Assert.Equal(RingSize.Off, c.ArrivalRing);
         m.Effect = 1; Assert.Equal((RingSize.Small, Effect.Ripple), (c.ArrivalRing, c.ArrivalEffect));
 
-        Assert.Equal(["Standard", "Onyx", "Pearl", "Glass", "Ember", "Halo"], m.Pointers);
+        Assert.Equal(["Standard", "Onyx", "Pearl", "Glass", "Ember", "Halo", "Contour", "Fold", "Vertex", "Aurum", "Eclipse"], m.Pointers);
         m.Pointer = 4; m.Pointer = -1; Assert.Equal((PointerStyle.Ember, 4), (c.Pointer, m.Pointer));
 
         // Only setup keeps the panel open when the user clicks elsewhere.
