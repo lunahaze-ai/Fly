@@ -89,10 +89,10 @@ internal sealed class Desktop(Action<Action> post) : IDisposable
     public static void SetAutoStart(bool on)
     {
         var icon = Path.Combine(Platform.DataFolder, "icons", "hicolor", "256x256", "apps", "fly.png");
-        if (!File.Exists(icon))
+        using var from = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Fly/Assets/fly.png"));
+        if (!File.Exists(icon) || new FileInfo(icon).Length != from.Length) // none yet, or the one of an older version
         {
             Directory.CreateDirectory(Path.GetDirectoryName(icon)!);
-            using var from = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Fly/Assets/fly.png"));
             using var to = File.Create(icon);
             from.CopyTo(to);
         }

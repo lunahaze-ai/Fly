@@ -118,11 +118,11 @@ internal sealed partial class App : Application, IShell
         using var bmp = new RenderTargetBitmap(new PixelSize(N, N));
         using (var g = bmp.CreateDrawingContext())
         {
-            g.DrawImage(app, new Rect(0, 0, N, N));
+            using (g.PushClip(new Rect(0, 0, N, part is null ? N : 39))) g.DrawImage(app, new Rect(0, 0, N, N)); // ends a little above the line
             if (part is { } p)
             {
-                g.FillRectangle(new SolidColorBrush(Color.FromRgb(20, 40, 120)), new Rect(6, 39, 36, 6));
-                g.FillRectangle(Brushes.White, new Rect(6, 39, 36 * Math.Max(0.1, p), 6));
+                g.FillRectangle(new SolidColorBrush(Color.FromRgb(74, 16, 48)), new Rect(0, 42, N, 6));
+                g.FillRectangle(new SolidColorBrush(Color.FromRgb(255, 196, 77)), new Rect(0, 42, N * Math.Max(0.1, p), 6));
             }
         }
         var png = new MemoryStream();

@@ -93,10 +93,13 @@ internal sealed class TrayIcon : IDisposable
         }
         if (part is not { } p) return bmp;
         using var g = Graphics.FromImage(bmp);
-        int h = Math.Max(2, n / 8), x = Math.Max(2, n / 8), y = n - h - Math.Max(1, n / 16), w = n - 2 * x;
-        using var rail = new SolidBrush(Color.FromArgb(255, 20, 40, 120));
-        g.FillRectangle(rail, x, y, w, h);
-        g.FillRectangle(Brushes.White, x, y, w * Math.Max(0.1f, p), h);
+        int h = Math.Max(2, n / 8), y = n - h, gap = Math.Max(1, n / 16);
+        g.CompositingMode = CompositingMode.SourceCopy; // the picture ends a little above the line
+        g.FillRectangle(Brushes.Transparent, 0, y - gap, n, h + gap);
+        using var rail = new SolidBrush(Color.FromArgb(255, 74, 16, 48));
+        using var done = new SolidBrush(Color.FromArgb(255, 255, 196, 77));
+        g.FillRectangle(rail, 0, y, n, h);
+        g.FillRectangle(done, 0, y, n * Math.Max(0.1f, p), h);
         return bmp;
     }
 
