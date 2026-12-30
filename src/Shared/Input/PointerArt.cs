@@ -36,7 +36,7 @@ internal static class PointerArt
     {
         PointerShape.Arrow or PointerShape.Help or PointerShape.Working when style != PointerStyle.Halo => style switch
         {
-            PointerStyle.Pearl => (5.4, 4.8), PointerStyle.Glass => (4.6, 4.6), _ => (4.8, 3.8),
+            PointerStyle.Pearl => (5.4, 4.8), PointerStyle.Glass => (5.6, 4.2), _ => (4.8, 3.8),
         },
         PointerShape.Hand when style != PointerStyle.Halo => (13, 4.5),
         PointerShape.Up => (16, 4),
@@ -62,10 +62,11 @@ internal static class PointerArt
 
     // ---- forms ----
 
+    // All lean like the arrow that everybody knows, with an upright left side. More than that is uncomfortable to aim with.
     private static readonly Point[] Slim = [new(6, 5.4), new(6, 21.2), new(10.3, 17.3), new(16.9, 16.7)];
     private static readonly Point[] Full = [new(7, 6.8), new(8.4, 21), new(12.4, 18), new(18.2, 15.2)];
-    private static readonly Point[] Clear = [new(6.1, 6.1), new(10.6, 21.4), new(13.6, 13.6), new(21.4, 10.6)];
-    private static readonly Point[] Swift = [new(5.7, 5), new(8.6, 22.2), new(12.6, 15.4), new(20.2, 13.2)];
+    private static readonly Point[] Clear = [new(6.5, 5.4), new(6.5, 22.4), new(10.9, 16), new(18.3, 17.2)];
+    private static readonly Point[] Swift = [new(5.9, 4.8), new(6.2, 22.8), new(11, 17.8), new(17.9, 18.2)];
     private static readonly Point[] Ahead = [new(16, 6), new(9.6, 22), new(16, 18.4), new(22.4, 22)];
     private static readonly Point[] Head = [new(16, 5.4), new(12.6, 9.4), new(19.4, 9.4)];
 
@@ -103,7 +104,7 @@ internal static class PointerArt
                 return new(Math.Min(Math.Abs(far - 8) - 1.25, Math.Max(off - 1.25, way - 8)));
             case PointerShape.Help:
                 if (halo) return new(Math.Min(Math.Abs(far - 10) - 0.75, Question(x, y, 16, 14.2)), far - 10);
-                return new(Math.Min(Arrow(style, x, y), Question(x, y, 24, 20.4)));
+                return new(Math.Min(Arrow(style, x, y), Question(x, y, 24.6, 20.4)));
             case PointerShape.Wait: return new(Arc(dx, dy, 8, turn) - 1.3, Math.Abs(far - 8) - 1.3);
             default:
                 if (halo) return new(Math.Min(dot, Arc(dx, dy, 8, turn) - 0.95), Math.Abs(far - 8) - 0.95);
