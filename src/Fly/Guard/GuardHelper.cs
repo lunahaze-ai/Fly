@@ -11,7 +11,11 @@ using Microsoft.Win32;
 namespace Fly;
 
 /// <summary>What the user's Fly tells the guard. Any program can send this, so it can only say where the other computer may be, stop or allow sharing with it, and choose the ring and how the pointer goes back.</summary>
-internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false, RingSize Ring = RingSize.Medium, Crossing Crossing = Crossing.Edge, Effect Effect = Effect.Ripple);
+internal sealed record GuardWish(bool Share, Guid Peer, string Ip, int Port, bool Quit = false, RingSize Ring = RingSize.Medium, Crossing Crossing = Crossing.Edge, Effect Effect = Effect.Ripple, Effect? Newer = null)
+{
+    /// <summary>A guard of before 0.8.9 would pass over everything if it doesn't know the effect, so it gets one that it knows.</summary>
+    public static (Effect Old, Effect? Newer) Say(Effect e) => e <= Effect.Bloom ? (e, null) : (Effect.Ripple, e);
+}
 internal sealed record GuardState(int Version, Guid Peer, bool Connected);
 
 [JsonSerializable(typeof(GuardWish)), JsonSerializable(typeof(GuardState))]
@@ -179,8 +183,8 @@ internal sealed class GuardWishes(Guid peer, bool share, IPEndPoint? address, Ac
         {
             // Paired with another computer or with none, or Fly was closed: rest, but remember nothing.
             bool pause = w.Quit || w.Peer != peer;
-            var look = (new ArrivalLook(w.Ring, w.Effect), w.Crossing);
-            if (!pause && look != _look && Enum.IsDefined(w.Ring) && Enum.IsDefined(w.Effect) && Enum.IsDefined(w.Crossing)) { _look = look; LookChanged?.Invoke(look.Item1, look.Crossing); }
+            var look = (new ArrivalLook(w.Ring, w.Newer ?? w.Effect), w.Crossing);
+            if (!pause && look != _look && Enum.IsDefined(w.Ring) && Enum.IsDefined(look.Item1.Effect) && Enum.IsDefined(w.Crossing)) { _look = look; LookChanged?.Invoke(look.Item1, look.Crossing); }
             bool same = pause == _paused;
             _paused = pause;
             if (!pause && IPAddress.TryParse(w.Ip, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && w.Port is > 0 and < 65536)

@@ -192,7 +192,7 @@ public class WindowTests
         m.OpenSettings.Execute(null); Assert.Equal(("Settings", "Off", "Not paired"), (m.PageTitle, m.MouseSummary, m.ConnectionSummary));
         m.OpenMouse.Execute(null); Assert.Equal("Mouse and keyboard", m.PageTitle); m.Back.Execute(null); Assert.Equal(1, m.Page); m.Back.Execute(null); Assert.Equal(0, m.Page);
         // The size stays while the effect is off.
-        Assert.Equal(["Off", "Ripple", "Glow", "Echo", "Settle", "Comet", "Bloom"], m.Effects);
+        Assert.Equal(["Off", "Ripple", "Glow", "Echo", "Settle", "Comet", "Bloom", "Glass", "Silk", "Mosaic", "Stardust", "Focus"], m.Effects);
         m.EffectSize = 2; m.Effect = 5; Assert.Equal((RingSize.Large, Effect.Comet), (c.ArrivalRing, c.ArrivalEffect));
         m.Effect = 0; Assert.Equal((RingSize.Off, false, 2), (c.ArrivalRing, m.HasEffect, m.EffectSize)); m.EffectSize = 0; Assert.Equal(RingSize.Off, c.ArrivalRing);
         m.Effect = 1; Assert.Equal((RingSize.Small, Effect.Ripple), (c.ArrivalRing, c.ArrivalEffect));

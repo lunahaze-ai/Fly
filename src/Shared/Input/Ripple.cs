@@ -15,12 +15,22 @@ internal enum Effect
     Comet,
     /// <summary>A blossom of five petals opens.</summary>
     Bloom,
+    /// <summary>A small pane of glass, and a gleam that runs across it.</summary>
+    Glass,
+    /// <summary>Three fine threads swing through each other.</summary>
+    Silk,
+    /// <summary>A field of small tiles lights up from the middle outwards.</summary>
+    Mosaic,
+    /// <summary>Points of light drift apart and twinkle.</summary>
+    Stardust,
+    /// <summary>Four corners close in on the pointer.</summary>
+    Focus,
 }
 
 internal sealed record ArrivalLook(RingSize Size = RingSize.Medium, Effect Effect = Effect.Ripple)
 {
     /// <summary>Milliseconds. Those with more to see take a little longer, so that none of them hurries.</summary>
-    public int Lasts => Effect switch { Effect.Ripple => 700, Effect.Settle => 800, Effect.Glow => 850, _ => 950 };
+    public int Lasts => Effect switch { Effect.Ripple => 700, Effect.Settle => 800, Effect.Glow or Effect.Focus => 850, Effect.Stardust => 1100, _ => 950 };
 }
 
 /// <summary>
@@ -31,7 +41,7 @@ internal sealed record ArrivalLook(RingSize Size = RingSize.Medium, Effect Effec
 /// <param name="look">Size off is drawn as medium.</param>
 /// <param name="calm">The user doesn't want things to move: it only fades.</param>
 /// <param name="strong">For high contrast: a plain, thicker line.</param>
-internal readonly struct Ripple(int colour, ArrivalLook look, bool calm = false, bool strong = false)
+internal readonly partial struct Ripple(int colour, ArrivalLook look, bool calm = false, bool strong = false)
 {
     private const double Room = 76, Turn = 2 * Math.PI;
     private readonly Effect _effect = strong && look.Effect == Effect.Glow ? Effect.Ripple : look.Effect; // a glow has no line
@@ -45,6 +55,7 @@ internal readonly struct Ripple(int colour, ArrivalLook look, bool calm = false,
     /// <param name="t">How far it is: 0 to 1.</param> <param name="to">Pixels as 0xAARRGGBB, with the colours already multiplied by A.</param>
     public void Draw(double t, double scale, Span<uint> to)
     {
+        if (_effect >= Effect.Glass) { Scene(t, scale, to); return; }
         int side = Side(scale);
         double seen = _effect switch
         {

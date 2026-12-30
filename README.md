@@ -94,7 +94,7 @@ The pointer doesn't leave by accident:
 
 It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can be held while crossing, Caps Lock and Num Lock are the same on both, the pointer keeps its speed on screens of different scale, and a little light shows for a moment where it arrived.
 
-**Arrival effect** in Settings chooses that light, for the computer you set it on. Each takes your accent colour, and only fades if you turned animations off:
+**Arrival effect** in Settings chooses that light, for the computer you set it on. Each takes your accent colour, some with its neighbours too, and only fades if you turned animations off:
 
 - **Ripple:** a fine ring opens, like a drop on water.
 - **Glow:** a soft pool of light comes on and goes out.
@@ -102,6 +102,11 @@ It is meant to feel like one computer: Shift, Ctrl, Alt and the Windows key can 
 - **Settle:** a ring comes in from outside and rests around the pointer.
 - **Comet:** a point of light draws one circle.
 - **Bloom:** a blossom of five petals opens.
+- **Glass:** a small pane of glass, and a gleam that runs across it.
+- **Silk:** three fine threads swing through each other.
+- **Mosaic:** a field of small tiles lights up from the middle outwards.
+- **Stardust:** points of light drift apart and twinkle.
+- **Focus:** four corners close in on the pointer.
 
 **Effect size** makes it smaller or larger. Linux desktops that can't show see-through windows show a plain ring instead.
 
