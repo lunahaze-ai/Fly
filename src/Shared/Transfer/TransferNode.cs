@@ -246,7 +246,7 @@ internal sealed class TransferNode : IDisposable
                     SideTold?.Invoke((Edge)payload.Span[0]);
                     await ch.SendAsync(Msg.Pong, default, t.Token);
                     break;
-                case Msg.InUse or Msg.Lock:
+                case Msg.InUse or Msg.Lock or Msg.TellsArrivals or Msg.Arrived:
                     Told?.Invoke(type);
                     await ch.SendAsync(Msg.Pong, default, t.Token);
                     break;
@@ -380,7 +380,7 @@ internal sealed class TransferNode : IDisposable
     /// <summary>So that the choice has to be made on one computer only.</summary>
     public Task<bool> TellSideAsync(Edge side) => TellAsync(Msg.Side, new[] { (byte)side });
 
-    /// <summary><see cref="Msg.InUse"/>: someone uses the other computer. <see cref="Msg.Lock"/>: they pressed Windows+L for this one.</summary>
+    /// <summary><see cref="Msg.InUse"/>: someone uses the other computer. <see cref="Msg.Lock"/>: they pressed Windows+L for this one. For the others see <see cref="InputLink.ShowsForGuard"/>.</summary>
     public event Action<Msg>? Told;
     /// <returns>False: it didn't get there. An older version hangs up on what it doesn't know.</returns>
     public async Task<bool> TellAsync(Msg what, ReadOnlyMemory<byte> payload = default)

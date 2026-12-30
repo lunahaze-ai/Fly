@@ -40,6 +40,31 @@ internal sealed class InputLink : IDisposable
     /// <summary>The other computer's lock screen and UAC prompts can be used too.</summary>
     public bool UsesGuard => _guarded && _connected;
 
+    private volatile bool _tells; // the other computer's Fly wants to hear of arrivals
+    private long _saidSo;
+    private object? _toldBy;
+    /// <summary>
+    /// This computer's guard moves the pointer, but Fly shows where it arrives: the guard may be older and not know the effect that the
+    /// user chose. The other computer tells of each arrival. Not on the lock screen and in UAC prompts, where only the guard can draw.
+    /// </summary>
+    public bool ShowsForGuard => _toldBy is Guid by && by == _node.Peer?.DeviceId && _system.OnDesktop;
+
+    private void OnTold(Msg what)
+    {
+        if (what is not (Msg.TellsArrivals or Msg.Arrived)) return;
+        _toldBy = _node.Peer?.DeviceId;
+        if (what == Msg.Arrived && _config.ShareInput && _system.OnDesktop) _system.ShowArrival();
+    }
+
+    /// <summary>Says now and then that it will tell of arrivals, because the other computer's Fly may have started again. An older one doesn't understand.</summary>
+    private void SayThatItTells()
+    {
+        long now = Environment.TickCount64;
+        if (Source.Away || !_node.Online || _saidSo != 0 && now - _saidSo < 30_000) return;
+        _saidSo = now;
+        _ = Task.Run(async () => { if (await _node.TellAsync(Msg.TellsArrivals)) _tells = true; });
+    }
+
     public InputSource Source { get; }
     public InputTarget Target { get; }
     /// <summary>One line for the settings page.</summary>
@@ -75,6 +100,7 @@ internal sealed class InputLink : IDisposable
         node.AcceptInput = () => config.ShareInput && system.CanPlay && system.Rival() is null ? Target : null;
         node.WhyNoInput = () => !config.ShareInput ? NoInput.Off : system.Rival() is not null ? NoInput.Rival : NoInput.Permission;
         node.AcceptGuard = UseGuardAsync;
+        node.Told += OnTold;
         Apply();
         _ = Task.Run(RunAsync);
     }
@@ -123,6 +149,7 @@ internal sealed class InputLink : IDisposable
             if (!_connected) return;
             if (e.Kind == InputKind.Enter) Interlocked.Exchange(ref _heard, Stopwatch.GetTimestamp()); // the rest before it was no silence
             _outbox.Add(e);
+            if (e.Kind == InputKind.Enter && _guarded && _tells) _ = Task.Run(() => _node.TellAsync(Msg.Arrived));
             if (_outbox.Lane) _say.Set();
             if (_outbox.Waiting == 0 && Fast) return; // TCP needn't carry this movement
         }
@@ -292,6 +319,7 @@ internal sealed class InputLink : IDisposable
             }
             if (n > 0) await ch.SendAsync(Msg.Data, buffer.AsMemory(0, n), ct);
             UseWaitingGuard();
+            if (guard is not null) SayThatItTells();
             if (guard is null && Volatile.Read(ref _guard) is { } waiting && Stopwatch.GetElapsedTime(kept) > IdlePing)
             {
                 kept = Stopwatch.GetTimestamp(); // it would give up without a sign of life
@@ -373,6 +401,7 @@ internal sealed class InputLink : IDisposable
     public void Dispose()
     {
         _system.Interrupted -= Interrupt;
+        _node.Told -= OnTold;
         AppDomain.CurrentDomain.UnhandledException -= OnCrash;
         _stop.Cancel();
         Source.Return();

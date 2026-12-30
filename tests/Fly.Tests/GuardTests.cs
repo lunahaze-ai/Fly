@@ -85,6 +85,32 @@ public class GuardTests
         finally { SecureChannel.Waits = false; }
     }
 
+    /// <summary>The guard may be older than Fly and not know the effect. So on the normal desktop Fly shows the arrival itself, every time.</summary>
+    [Fact] public async Task FlyShowsTheArrivalForTheGuard()
+    {
+        using var w = await new World().Start();
+        var screen = new InputTests.Computer(new ScreenRect(0, 0, 2000, 1600));
+        var config = new AppConfig { ShareInput = true, ArrivalEffect = Effect.Bloom };
+        using var fly = new InputLink(w.P.B, screen, config);
+        await Until(() => w.La.UsesGuard && w.Link.Connected, "guard connected");
+        await Until(() => fly.ShowsForGuard, "Fly on B knows that it is told");
+        config.ArrivalEffect = Effect.Silk;
+        fly.Apply(); // shows it once
+        Assert.Equal(1, screen.Rings);
+        for (int i = 2; i < 5; i++)
+        {
+            await w.Cross();
+            await Until(() => screen.Rings == i, $"crossing {i - 1} shows what was chosen");
+            Assert.Equal(Effect.Silk, screen.Ring.Effect);
+            w.La.Source.Return();
+            await Until(() => !w.Target.Active, "back");
+            await Until(() => w.La.Source.CanLeave, "ready again");
+        }
+        Assert.Equal(4, screen.Rings); // once each
+        screen.OnDesktop = false; // the lock screen, where only the guard can draw
+        Assert.False(fly.ShowsForGuard);
+    }
+
     [Fact] public async Task TheOtherComputerWorksThroughTheGuard()
     {
         using var w = await new World().Start();

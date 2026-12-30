@@ -29,7 +29,7 @@ public class AppTests
         public int Asked;
         public bool NeedsPairing { get; set; } = true;
         public (string?, string?) State(PeerRecord? peer, bool share) => (null, null);
-        public void Tell(PeerRecord? peer, AppConfig wants) { }
+        public void Tell(PeerRecord? peer, AppConfig wants, bool flyShows) { }
         public Task ChangeAsync(IPEndPoint? address, Identity me, Guid peer) { Asked++; return Task.CompletedTask; }
         public void Dispose() { }
     }

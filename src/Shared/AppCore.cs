@@ -48,7 +48,8 @@ internal interface IGuard : IDisposable
     /// <summary>For the settings page: a line, and what the button does. No text: nothing to show.</summary>
     (string? Text, string? Button) State(PeerRecord? peer, bool share);
     /// <summary>What the user wants now. The guard hears of it soon.</summary>
-    void Tell(PeerRecord? peer, AppConfig wants);
+    /// <param name="flyShows">Fly itself shows where the pointer arrives, so the guard doesn't.</param>
+    void Tell(PeerRecord? peer, AppConfig wants, bool flyShows);
     bool NeedsPairing { get; }
     /// <summary>Asks for administrator rights. An address: installs and pairs. Null: removes.</summary>
     Task ChangeAsync(System.Net.IPEndPoint? address, Identity me, Guid peer);
@@ -210,7 +211,7 @@ internal sealed class AppCore : IHost, IDisposable
         Model.InputStatus = _input?.Status;
         Model.InputTrouble = Link == Link.Connected ? _input?.Trouble : null;
         if (_shell.Guard is not { } guard) return;
-        guard.Tell(_node.Peer, Config);
+        guard.Tell(_node.Peer, Config, _input?.ShowsForGuard == true);
         if (_changingGuard) return;
         OfferGuard(guard);
         AskAccess(guard);
@@ -416,7 +417,7 @@ internal sealed class AppCore : IHost, IDisposable
     {
         if (!Config.ShareInput) return;
         if (what == Msg.Lock) _shell.LockScreen();
-        else if (Config.AwakeTogether) _shell.StayAwake();
+        else if (what == Msg.InUse && Config.AwakeTogether) _shell.StayAwake();
     }
 
     private long _askShareAgain;

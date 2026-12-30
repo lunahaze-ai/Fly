@@ -198,10 +198,10 @@ internal sealed class GuardClient : IGuard
 
     public bool NeedsPairing => !_installed || _wish is { Share: true } w && w.Peer != default && _state is { } s && (s.Peer != w.Peer || s.Version != Guard.Version);
 
-    public void Tell(PeerRecord? p, AppConfig c)
+    public void Tell(PeerRecord? p, AppConfig c, bool flyShows)
     {
         var (effect, newer) = GuardWish.Say(c.ArrivalEffect);
-        var w = new GuardWish(c.ShareInput, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0, Ring: c.ArrivalRing, Crossing: c.Crossing, Effect: effect, Newer: newer);
+        var w = new GuardWish(c.ShareInput, p?.DeviceId ?? default, p?.LastIp ?? "", p?.Port ?? 0, Ring: flyShows ? RingSize.Off : c.ArrivalRing, Crossing: c.Crossing, Effect: effect, Newer: newer);
         if (w == _wish) return;
         _wish = w;
         _changed.Release();
